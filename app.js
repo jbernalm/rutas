@@ -1,0 +1,811 @@
+// app.js — Pantallas, importación, mapa, GPS, brújula, perfil y mapas sin conexión
+'use strict';
+
+// ================= Utilidades =================
+const $ = (s) => document.querySelector(s);
+const fmtNum = (n, dec = 0) => n.toLocaleString('es-ES', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const fmtKm = (m) => m < 1000 ? fmtNum(Math.round(m)) + ' m' : fmtNum(m / 1000, m < 10000 ? 2 : 1) + ' km';
+const fmtM = (m) => fmtNum(Math.round(m)) + ' m';
+const fmtFecha = (t) => { const d = new Date(t); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); };
+const fmtDuracion = (ms) => { const min = Math.round(ms / 60000); return Math.floor(min / 60) + ' h ' + String(min % 60).padStart(2, '0') + ' min'; };
+const fmtMB = (b) => fmtNum(b / 1048576, b < 10485760 ? 1 : 0) + ' MB';
+const PUNTOS_CARDINALES = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+const cardinal = (g) => PUNTOS_CARDINALES[Math.round(g / 45) % 8];
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function toast(txt, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = txt; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ================= Ajustes =================
+const AJ_DEF = { tema: 'auto', color: '#e6331a', grosor: '5', gpsAuto: true, pantalla: true, giro: true, fuera: '50', zmax: '16', margen: '500' };
+let aj = Object.assign({}, AJ_DEF);
+try { Object.assign(aj, JSON.parse(localStorage.getItem('rutas-ajustes') || '{}')); } catch (e) { }
+const guardarAjustes = () => localStorage.setItem('rutas-ajustes', JSON.stringify(aj));
+
+function aplicarTema() {
+  const oscuro = aj.tema === 'oscuro' || (aj.tema === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.tema = oscuro ? 'oscuro' : 'claro';
+  document.querySelector('meta[name=theme-color]').content = oscuro ? '#1d221d' : '#2f6b3a';
+  if (perfil) perfil.pintar();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', aplicarTema);
+
+// ================= Navegación (con botón atrás de Android) =================
+let pantallaActual = 'inicio';
+function mostrar(id) {
+  document.querySelectorAll('.pantalla').forEach(p => p.classList.toggle('activa', p.id === id));
+  const antes = pantallaActual;
+  pantallaActual = id;
+  if (antes === 'mapa' && id !== 'mapa') salirDelMapa();
+  if (id === 'inicio') pintarLista();
+  if (id === 'ajustes') cargarAjustesUI();
+}
+function ir(id) { history.pushState({ p: id }, ''); mostrar(id); }
+history.replaceState({ p: 'inicio' }, '');
+addEventListener('popstate', (e) => {
+  const st = e.state || { p: 'inicio' };
+  // cerrar diálogos abiertos que no correspondan al estado actual
+  document.querySelectorAll('dialog[open]').forEach(d => { if (st.d !== d.id) d.close(); });
+  if (st.d) return;
+  if (st.p !== pantallaActual) mostrar(st.p);
+});
+document.querySelectorAll('[data-ir]').forEach(b => b.addEventListener('click', () => ir(b.dataset.ir)));
+document.querySelectorAll('[data-atras]').forEach(b => b.addEventListener('click', () => history.back()));
+
+function abrirDialogo(dlg) {
+  dlg.showModal();
+  history.pushState(Object.assign({}, history.state, { d: dlg.id }), '');
+}
+document.querySelectorAll('dialog').forEach(d => {
+  d.addEventListener('close', () => { if (history.state && history.state.d === d.id) history.back(); });
+  // tocar fuera del diálogo lo cierra
+  d.addEventListener('click', (e) => { if (e.target === d && !d.dataset.bloqueado) d.close(); });
+  d.addEventListener('cancel', (e) => { if (d.dataset.bloqueado) e.preventDefault(); });
+});
+function cerrarDialogo(dlg) {
+  return new Promise(ok => {
+    if (!dlg.open) return ok();
+    if (history.state && history.state.d === dlg.id) {
+      addEventListener('popstate', () => ok(), { once: true });
+      dlg.close();
+    } else { dlg.close(); ok(); }
+  });
+}
+
+function preguntar({ titulo, texto, valor, si = 'Aceptar', peligro = false, soloAviso = false }) {
+  const dlg = $('#dlg-confirmar');
+  $('#conf-titulo').textContent = titulo;
+  $('#conf-texto').textContent = texto || '';
+  $('#conf-texto').hidden = !texto;
+  const inp = $('#conf-input');
+  inp.hidden = valor == null; inp.value = valor || '';
+  const bSi = $('#conf-si');
+  bSi.textContent = si;
+  bSi.className = 'boton' + (peligro ? ' peligro' : '');
+  $('#conf-no').hidden = soloAviso;
+  abrirDialogo(dlg);
+  if (valor != null) setTimeout(() => { inp.focus(); inp.select(); }, 50);
+  return new Promise(ok => {
+    let res = null;
+    const fin = () => { bSi.onclick = null; $('#conf-no').onclick = null; dlg.removeEventListener('close', fin); setTimeout(() => ok(res), 0); };
+    bSi.onclick = async () => { res = valor != null ? inp.value.trim() : true; await cerrarDialogo(dlg); };
+    $('#conf-no').onclick = () => cerrarDialogo(dlg);
+    dlg.addEventListener('close', fin);
+  });
+}
+
+// ================= Lista de rutas =================
+async function pintarLista() {
+  const rutas = (await DB.rutas()).sort((a, b) => b.importada - a.importada);
+  const ul = $('#lista');
+  ul.innerHTML = '';
+  $('#vacio').hidden = rutas.length > 0;
+  for (const r of rutas) {
+    const li = document.createElement('li');
+    li.className = 'ruta';
+    const s = r.resumen;
+    const cifras = [fmtKm(s.distancia)];
+    if (s.subida) cifras.push('↑ ' + fmtM(s.subida), '↓ ' + fmtM(s.bajada));
+    li.innerHTML = `<canvas width="128" height="128"></canvas>
+      <div class="cuerpo"><div class="nombre">${esc(r.nombre)}</div>
+      <div class="cifras">${cifras.join(' · ')}</div>
+      <div class="etiquetas">${s.circular ? '<span class="etiqueta gris">Circular</span>' : ''}
+      ${r.nWpts ? `<span class="etiqueta gris">${r.nWpts} punto${r.nWpts > 1 ? 's' : ''}</span>` : ''}
+      ${r.offline ? '<span class="etiqueta">📥 Mapa guardado</span>' : ''}</div></div>`;
+    dibujarMini(li.querySelector('canvas'), r.mini);
+    li.addEventListener('click', () => abrirRuta(r.id));
+    ul.appendChild(li);
+  }
+}
+
+function dibujarMini(cv, mini) {
+  const ctx = cv.getContext('2d');
+  const est = getComputedStyle(document.documentElement);
+  ctx.strokeStyle = est.getPropertyValue('--acento').trim();
+  ctx.lineWidth = 6; ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.beginPath();
+  mini.forEach(([x, y], i) => { const px = 14 + x * 100, py = 14 + y * 100; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+  ctx.stroke();
+  ctx.fillStyle = '#2e9d44';
+  ctx.beginPath(); ctx.arc(14 + mini[0][0] * 100, 14 + mini[0][1] * 100, 9, 0, 7); ctx.fill();
+}
+
+function hacerMini(t) {
+  const c = t.caja, lado = Math.max(c.maxX - c.minX, c.maxY - c.minY) || 1e-9;
+  const ox = (lado - (c.maxX - c.minX)) / 2, oy = (lado - (c.maxY - c.minY)) / 2;
+  const paso = Math.max(1, Math.floor(t.n / 80)), mini = [];
+  for (let i = 0; i < t.n; i += paso) mini.push([+((t.nx[i] - c.minX + ox) / lado).toFixed(3), +((t.ny[i] - c.minY + oy) / lado).toFixed(3)]);
+  mini.push([+((t.nx[t.n - 1] - c.minX + ox) / lado).toFixed(3), +((t.ny[t.n - 1] - c.minY + oy) / lado).toFixed(3)]);
+  return mini;
+}
+
+// ================= Importar GPX =================
+$('#importar').addEventListener('click', () => $('#archivo').click());
+$('#archivo').addEventListener('change', async (e) => {
+  const archivos = Array.from(e.target.files || []);
+  e.target.value = '';
+  await importarArchivos(archivos);
+});
+
+async function importarTexto(xml, nombreArchivo) {
+  const g = Geo.leerGPX(xml, nombreArchivo);
+  const t = Geo.preparar(g.puntos);
+  const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const meta = { id, nombre: g.nombre, desc: g.desc, resumen: Geo.resumen(t), mini: hacerMini(t), nWpts: g.waypoints.length, importada: Date.now(), offline: null };
+  await DB.guardarRuta(meta, { id, puntos: g.puntos, waypoints: g.waypoints });
+  return meta;
+}
+
+async function importarArchivos(archivos) {
+  if (!archivos.length) return;
+  let ok = 0, ultima = null;
+  const errores = [];
+  for (const f of archivos) {
+    try {
+      if (/\.(kmz|kml|fit|tcx)$/i.test(f.name)) throw new Error('solo se admiten archivos GPX');
+      ultima = await importarTexto(await f.text(), f.name);
+      ok++;
+    } catch (err) { errores.push(f.name + ': ' + err.message); }
+  }
+  await pintarLista();
+  if (errores.length) await preguntar({ titulo: ok ? `${ok === 1 ? 'Importada 1 ruta' : 'Importadas ' + ok + ' rutas'}; ${errores.length === 1 ? '1 archivo' : errores.length + ' archivos'} con errores` : 'No se pudo importar', texto: errores.join('\n'), si: 'Vale', soloAviso: true });
+  else if (ok === 1) { toast('Ruta importada'); abrirRuta(ultima.id); }
+  else toast(`${ok} rutas importadas`);
+}
+
+// Archivos recibidos al compartir desde otra app (los deja el service worker)
+async function importarCompartidos() {
+  if (!('caches' in window)) return;
+  const c = await caches.open('rutas-compartidos');
+  const claves = await c.keys();
+  if (!claves.length) return;
+  const archivos = [];
+  for (const req of claves) {
+    const r = await c.match(req);
+    const nombre = decodeURIComponent(req.url.split('/').pop());
+    archivos.push(new File([await r.blob()], nombre));
+    await c.delete(req);
+  }
+  await importarArchivos(archivos);
+}
+
+$('#ejemplo').addEventListener('click', async () => {
+  const meta = await importarTexto(gpxEjemplo(), 'ejemplo.gpx');
+  await pintarLista();
+  abrirRuta(meta.id);
+});
+
+// Ruta de ejemplo aproximada: Puerto de Cotos – Peñalara
+function gpxEjemplo() {
+  const base = [
+    [40.82245, -3.96260, 1830], [40.82540, -3.96050, 1880], [40.82930, -3.95820, 1960], [40.83310, -3.95700, 2030],
+    [40.83660, -3.95600, 2100], [40.84000, -3.95560, 2180], [40.84380, -3.95600, 2270], [40.84590, -3.95640, 2285],
+    [40.84860, -3.95610, 2350], [40.85070, -3.95590, 2428]
+  ];
+  let trk = '';
+  for (let i = 0; i < base.length - 1; i++) {
+    const [a, b] = [base[i], base[i + 1]];
+    for (let k = 0; k < 12; k++) {
+      const f = k / 12;
+      const ruido = Math.sin((i * 12 + k) * 1.7) * 0.00012;
+      trk += `<trkpt lat="${(a[0] + (b[0] - a[0]) * f + ruido).toFixed(6)}" lon="${(a[1] + (b[1] - a[1]) * f - ruido).toFixed(6)}"><ele>${(a[2] + (b[2] - a[2]) * f).toFixed(1)}</ele></trkpt>`;
+    }
+  }
+  const u = base[base.length - 1];
+  trk += `<trkpt lat="${u[0]}" lon="${u[1]}"><ele>${u[2]}</ele></trkpt>`;
+  return `<?xml version="1.0"?><gpx version="1.1" creator="Rutas" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="40.82245" lon="-3.96260"><ele>1830</ele><name>Puerto de Cotos</name><desc>Inicio. Aparcamiento y estación de tren.</desc></wpt>
+  <wpt lat="40.84590" lon="-3.95640"><ele>2285</ele><name>Dos Hermanas</name><desc>Collado entre las dos cumbres.</desc></wpt>
+  <wpt lat="40.85070" lon="-3.95590"><ele>2428</ele><name>Pico de Peñalara</name><desc>Cumbre más alta de la sierra de Guadarrama.</desc></wpt>
+  <trk><name>Ejemplo: Cotos – Peñalara (aproximada)</name><desc>Ruta de ejemplo con un trazado aproximado, solo para probar la app.</desc><trkseg>${trk}</trkseg></trk></gpx>`;
+}
+
+// ================= Mapa =================
+const URL_IGN = (z, x, y) => `https://www.ign.es/wmts/mapa-raster?service=WMTS&request=GetTile&version=1.0.0&layer=MTN&style=default&tilematrixset=GoogleMapsCompatible&format=image/jpeg&TileMatrix=${z}&TileCol=${x}&TileRow=${y}`;
+
+let mapa = null, perfil = null;
+let ruta = null;      // meta
+let trk = null;       // track preparado
+let wpts = [];        // waypoints con su distancia en el track
+let cursorPerfil = null;
+
+const gps = { activo: false, siguiendo: false, watch: null, pos: null, progreso: null, sobreRuta: false, distTrack: null };
+const brujula = { rumbo: null, t: 0, sx: 0, sy: 0 };
+
+function crearMapa() {
+  mapa = new Mapa($('#lienzo'), {
+    url: URL_IGN, zNativo: 17, zMin: 5, zMax: 19,
+    offline: async (k) => { try { const v = await DB.tesela(k); return v && v.blob; } catch (e) { return null; } },
+    permitirGiro: aj.giro
+  });
+  mapa.capas.push(capaTrack, capaWaypoints, capaPosicion);
+  mapa.alInteractuar = () => { if (gps.siguiendo) { gps.siguiendo = false; pintarBotonGPS(); } };
+  mapa.alTocar = tocarMapa;
+  mapa.alCambiar = () => { actualizarBrujula(); actualizarEscala(); };
+  perfil = new Perfil($('#perfil'));
+  perfil.alCursor = (d) => { cursorPerfil = d; mapa.pintar(); };
+  new ResizeObserver(() => {
+    const h = $('#hoja').getBoundingClientRect().height;
+    $('#mapa').style.setProperty('--alto-hoja', h + 'px');
+  }).observe($('#hoja'));
+}
+
+function margenesMapa() {
+  return { arriba: 80, abajo: $('#hoja').getBoundingClientRect().height + 30, izq: 30, der: 70 };
+}
+
+async function abrirRuta(id) {
+  const meta = await DB.ruta(id), datos = await DB.track(id);
+  if (!meta || !datos) return toast('No se encuentra la ruta');
+  if (!mapa) crearMapa();
+  ruta = meta;
+  trk = Geo.preparar(datos.puntos);
+  wpts = datos.waypoints.map(w => {
+    const p = Geo.proyectar(trk, w.lat, w.lon, null);
+    return Object.assign({}, w, { nx: Geo.lon2x(w.lon), ny: Geo.lat2y(w.lat), d: p && p.d < 200 ? p.progreso : null });
+  });
+  $('#titulo-ruta').textContent = meta.nombre;
+  $('#ficha').hidden = true;
+  cursorPerfil = null;
+  gps.progreso = null; gps.sobreRuta = false;
+  if (pantallaActual !== 'mapa') ir('mapa');
+  mapa.redimensionar();
+  perfil.set(trk, wpts.filter(w => w.d != null));
+  $('#sin-ele').hidden = trk.tieneEle;
+  $('#perfil').hidden = !trk.tieneEle;
+  actualizarDatos();
+  actualizarAvisoOffline();
+  mapa.rot = 0;
+  requestAnimationFrame(() => mapa.encuadrar(trk.caja, margenesMapa(), false));
+  if (aj.gpsAuto) activarGPS(false);
+}
+
+function salirDelMapa() {
+  desactivarGPS();
+  pararBrujula();
+  $('#ficha').hidden = true;
+}
+
+$('#volver').addEventListener('click', () => history.back());
+$('#zoom-mas').addEventListener('click', () => mapa.zoomEn(mapa.w / 2, mapa.h / 2, 1));
+$('#zoom-menos').addEventListener('click', () => mapa.zoomEn(mapa.w / 2, mapa.h / 2, -1));
+$('#brujula').addEventListener('click', () => mapa.animarA(mapa.cx, mapa.cy, mapa.z, 0, 350));
+$('#asa').addEventListener('click', () => {
+  $('#hoja').classList.toggle('plegada');
+  setTimeout(() => perfil.pintar(), 0);
+});
+
+function actualizarBrujula() {
+  $('#aguja').style.transform = `rotate(${mapa.rot}rad)`;
+}
+function actualizarEscala() {
+  const mpp = mapa.metrosPorPixel();
+  const max = mpp * 100;
+  const pasos = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
+  const m = pasos.filter(p => p <= max).pop() || 5;
+  $('#escala-barra').style.width = (m / mpp) + 'px';
+  $('#escala-texto').textContent = m >= 1000 ? (m / 1000) + ' km' : m + ' m';
+}
+
+function actualizarAvisoOffline() {
+  const chip = $('#aviso-offline');
+  if (navigator.onLine) { chip.hidden = true; return; }
+  chip.hidden = false;
+  chip.textContent = ruta && ruta.offline ? 'Sin conexión · mapa descargado' : 'Sin conexión · mapa no descargado';
+}
+addEventListener('online', actualizarAvisoOffline);
+addEventListener('offline', actualizarAvisoOffline);
+
+// ---------- Capas del mapa ----------
+function capaTrack(ctx, m) {
+  if (!trk) return;
+  const pts = [];
+  let ux = -1e9, uy = -1e9;
+  for (let i = 0; i < trk.n; i++) {
+    const [x, y] = m.aPantalla(trk.nx[i], trk.ny[i]);
+    if (Math.abs(x - ux) + Math.abs(y - uy) >= 1.5 || i === trk.n - 1) { pts.push(x, y); ux = x; uy = y; }
+  }
+  const g = +aj.grosor;
+  const camino = () => { ctx.beginPath(); ctx.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i], pts[i + 1]); };
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  camino(); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = g + 3; ctx.stroke();
+  camino(); ctx.strokeStyle = aj.color; ctx.lineWidth = g; ctx.stroke();
+
+  // flechas de sentido cada ~110 px
+  ctx.fillStyle = '#fff';
+  let acum = 55;
+  for (let i = 2; i < pts.length; i += 2) {
+    const dx = pts[i] - pts[i - 2], dy = pts[i + 1] - pts[i - 1], l = Math.hypot(dx, dy);
+    acum += l;
+    if (acum >= 110 && l > 0) {
+      acum = 0;
+      const a = Math.atan2(dy, dx), x = pts[i], y = pts[i + 1], s = Math.max(3, g * 0.7);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.beginPath(); ctx.moveTo(s, 0); ctx.lineTo(-s, -s); ctx.lineTo(-s * 0.3, 0); ctx.lineTo(-s, s); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // inicio y final
+  const ini = m.aPantalla(trk.nx[0], trk.ny[0]), fin = m.aPantalla(trk.nx[trk.n - 1], trk.ny[trk.n - 1]);
+  const punto = (p, color, letra) => {
+    ctx.beginPath(); ctx.arc(p[0], p[1], 9, 0, 7); ctx.fillStyle = color; ctx.fill();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(letra, p[0], p[1] + 0.5);
+  };
+  if (!ruta.resumen.circular) punto(fin, '#c62828', 'F');
+  punto(ini, '#2e9d44', 'I');
+
+  // punto señalado en el perfil
+  if (cursorPerfil != null) {
+    const p = Geo.puntoEn(trk, cursorPerfil);
+    const [x, y] = m.latLonAPantalla(p.lat, p.lon);
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fillStyle = '#222'; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+  }
+}
+
+function capaWaypoints(ctx, m) {
+  ctx.font = '600 12px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  for (const w of wpts) {
+    const [x, y] = m.aPantalla(w.nx, w.ny);
+    if (x < -40 || y < -40 || x > m.w + 40 || y > m.h + 40) continue;
+    // chincheta
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.bezierCurveTo(x - 4, y - 8, x - 10, y - 12, x - 10, y - 20);
+    ctx.arc(x, y - 20, 10, Math.PI, 0);
+    ctx.bezierCurveTo(x + 10, y - 12, x + 4, y - 8, x, y);
+    ctx.fillStyle = '#e08a00'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y - 20, 4, 0, 7); ctx.fillStyle = '#fff'; ctx.fill();
+    if (m.z >= 14.5) {
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.strokeText(w.nombre, x + 13, y - 20); ctx.fillStyle = '#5a3500'; ctx.fillText(w.nombre, x + 13, y - 20);
+    }
+  }
+}
+
+function capaPosicion(ctx, m) {
+  if (!gps.activo || !gps.pos) return;
+  const { lat, lon, acc } = gps.pos;
+  const [x, y] = m.latLonAPantalla(lat, lon);
+  const r = acc / m.metrosPorPixel();
+  if (r > 10) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+    ctx.fillStyle = 'rgba(26,115,232,.13)'; ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(26,115,232,.45)'; ctx.stroke();
+  }
+  const rumbo = rumboActual();
+  if (rumbo != null) {
+    const a = rumbo * Math.PI / 180 + m.rot - Math.PI / 2;
+    const gr = ctx.createRadialGradient(x, y, 4, x, y, 46);
+    gr.addColorStop(0, 'rgba(26,115,232,.55)'); gr.addColorStop(1, 'rgba(26,115,232,0)');
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, 46, a - 0.45, a + 0.45); ctx.closePath();
+    ctx.fillStyle = gr; ctx.fill();
+  }
+  ctx.beginPath(); ctx.arc(x, y, 8, 0, 7);
+  ctx.fillStyle = gps.pos.viejo ? '#8a8f99' : '#1a73e8'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+}
+
+function tocarMapa(x, y) {
+  let mejor = null, dmin = 26;
+  for (const w of wpts) {
+    const [px, py] = mapa.aPantalla(w.nx, w.ny);
+    const d = Math.hypot(px - x, py - 14 - y);
+    if (d < dmin) { dmin = d; mejor = w; }
+  }
+  if (mejor) mostrarFicha(mejor); else $('#ficha').hidden = true;
+}
+
+function mostrarFicha(w) {
+  $('#ficha-titulo').textContent = w.nombre;
+  const datos = [];
+  if (w.ele != null) datos.push('Altitud ' + fmtM(w.ele));
+  if (w.d != null) datos.push('Km ' + fmtNum(w.d / 1000, 2) + ' de la ruta');
+  if (gps.pos) datos.push('A ' + fmtKm(Geo.distancia(gps.pos.lat, gps.pos.lon, w.lat, w.lon)) + ' en línea recta');
+  if (w.d != null && gps.sobreRuta && gps.progreso != null) {
+    const falta = w.d - gps.progreso;
+    datos.push(falta >= 0 ? 'Quedan ' + fmtKm(falta) + ' por la ruta' : 'Ya pasado');
+  }
+  if (w.tipo) datos.push(w.tipo);
+  $('#ficha-datos').innerHTML = datos.map(d => `<span>${esc(d)}</span>`).join('');
+  $('#ficha-desc').textContent = w.desc || '';
+  $('#ficha-desc').hidden = !w.desc;
+  const enl = (w.enlaces || []).filter(u => /^https?:/i.test(u));
+  $('#ficha-enlaces').innerHTML = enl.map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">${/\.(jpe?g|png|webp)(\?|$)/i.test(u) ? 'Ver foto' : 'Abrir enlace'}${enl.length > 1 ? ' ' + (i + 1) : ''}</a>`).join('');
+  $('#ficha').hidden = false;
+}
+$('#ficha-cerrar').addEventListener('click', () => { $('#ficha').hidden = true; });
+
+// ---------- Datos de la hoja inferior ----------
+function celda(valor, etiqueta) { return `<div class="dato"><b>${valor}</b><span>${etiqueta}</span></div>`; }
+
+function actualizarDatos() {
+  if (!trk) return;
+  const est = $('#estado-gps');
+  let html;
+  if (gps.activo && gps.pos && gps.sobreRuta && gps.progreso != null) {
+    const p = gps.progreso;
+    html = celda(fmtKm(p), 'Recorrido') + celda(fmtKm(trk.total - p), 'Quedan');
+    if (trk.tieneEle) {
+      html += celda('↑ ' + fmtM(trk.desnivelSubida - Geo.enDistancia(trk, trk.subida, p)), 'Subida rest.')
+        + celda('↓ ' + fmtM(trk.desnivelBajada - Geo.enDistancia(trk, trk.bajada, p)), 'Bajada rest.');
+    } else html += celda(fmtKm(trk.total), 'Total') + celda('—', '');
+    perfil.setPosicion(p);
+  } else {
+    html = celda(fmtKm(trk.total), 'Distancia');
+    if (trk.tieneEle) html += celda('↑ ' + fmtM(trk.desnivelSubida), 'Desnivel +') + celda('↓ ' + fmtM(trk.desnivelBajada), 'Desnivel −') + celda(fmtM(trk.maxEle), 'Alt. máx.');
+    else html += celda('—', 'Desnivel') + celda('—', '') + celda('—', '');
+    perfil.setPosicion(null);
+  }
+  $('#datos').innerHTML = html;
+
+  if (!gps.activo) { est.hidden = true; return; }
+  est.hidden = false;
+  est.classList.remove('fuera');
+  const rumbo = rumboActual();
+  const txtRumbo = rumbo != null ? ' · Rumbo ' + Math.round(rumbo) + '° ' + cardinal(rumbo) : '';
+  if (!gps.pos) { est.textContent = 'Buscando señal GPS…' + txtRumbo; return; }
+  const precision = ' · ±' + Math.round(gps.pos.acc) + ' m';
+  if (gps.sobreRuta) {
+    const alt = trk.tieneEle ? 'Altitud ' + fmtM(Geo.enDistancia(trk, trk.ele, gps.progreso)) : 'En ruta';
+    est.textContent = alt + txtRumbo + precision;
+  } else {
+    est.classList.add('fuera');
+    const dIni = Geo.distancia(gps.pos.lat, gps.pos.lon, trk.lat[0], trk.lon[0]);
+    est.textContent = (gps.progreso == null && dIni > 1000 && gps.distTrack > 1000)
+      ? 'Lejos de la ruta · inicio a ' + fmtKm(dIni) + txtRumbo
+      : 'Fuera de ruta · a ' + fmtKm(gps.distTrack) + ' del track' + txtRumbo;
+  }
+}
+
+// ================= GPS =================
+let wakeLock = null;
+async function pedirPantalla() {
+  if (!aj.pantalla || !gps.activo || !('wakeLock' in navigator) || document.hidden) return;
+  try { if (!wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) { }
+}
+function soltarPantalla() { if (wakeLock) { wakeLock.release().catch(() => { }); wakeLock = null; } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && pantallaActual === 'mapa') { pedirPantalla(); if (gps.activo) iniciarBrujula(); } });
+
+function pintarBotonGPS() {
+  const b = $('#gps');
+  b.classList.toggle('activo', gps.activo);
+  b.classList.toggle('siguiendo', gps.activo && gps.siguiendo);
+  b.classList.toggle('buscando', gps.activo && !gps.pos);
+}
+
+function activarGPS(seguir) {
+  if (!('geolocation' in navigator)) { toast('Este navegador no tiene GPS'); return; }
+  gps.activo = true; gps.siguiendo = seguir; gps.pos = null;
+  gps.watch = navigator.geolocation.watchPosition(nuevaPosicion, errorGPS, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  iniciarBrujula();
+  pedirPantalla();
+  pintarBotonGPS(); actualizarDatos();
+}
+function desactivarGPS() {
+  if (gps.watch != null) navigator.geolocation.clearWatch(gps.watch);
+  gps.watch = null; gps.activo = false; gps.siguiendo = false; gps.pos = null; gps.progreso = null; gps.sobreRuta = false;
+  soltarPantalla(); pararBrujula();
+  pintarBotonGPS();
+  if (trk) { actualizarDatos(); mapa.pintar(); }
+}
+$('#gps').addEventListener('click', () => {
+  if (!gps.activo) activarGPS(true);
+  else if (!gps.siguiendo) { gps.siguiendo = true; pintarBotonGPS(); if (gps.pos) centrarEnPosicion(true); }
+  else desactivarGPS();
+});
+
+function errorGPS(e) {
+  if (e.code === 1) { toast('Sin permiso para usar la ubicación. Actívalo en los ajustes del navegador.', 4500); desactivarGPS(); }
+  else if (gps.pos) { gps.pos.viejo = true; mapa.pintar(); }
+}
+
+function nuevaPosicion(p) {
+  const c = p.coords;
+  const primera = !gps.pos;
+  gps.pos = { lat: c.latitude, lon: c.longitude, acc: c.accuracy || 0, alt: c.altitude, rumboGPS: (c.speed > 0.8 && c.heading != null && !isNaN(c.heading)) ? c.heading : null, t: Date.now() };
+  if (trk) {
+    const pr = Geo.proyectar(trk, gps.pos.lat, gps.pos.lon, gps.progreso);
+    gps.distTrack = pr.d;
+    const umbral = +aj.fuera + Math.min(50, gps.pos.acc * 0.5);
+    gps.sobreRuta = pr.d <= umbral;
+    if (gps.sobreRuta) gps.progreso = pr.progreso;
+  }
+  if (gps.siguiendo) centrarEnPosicion(!primera);
+  else if (primera && trk) {
+    // si estás cerca de la ruta, encuadrar ruta y posición juntas
+    if (gps.distTrack < 3000) {
+      const x = Geo.lon2x(gps.pos.lon), y = Geo.lat2y(gps.pos.lat), c2 = trk.caja;
+      mapa.encuadrar({ minX: Math.min(c2.minX, x), maxX: Math.max(c2.maxX, x), minY: Math.min(c2.minY, y), maxY: Math.max(c2.maxY, y) }, margenesMapa(), true);
+    }
+  }
+  pintarBotonGPS();
+  actualizarDatos();
+  mapa.pintar();
+}
+
+function centrarEnPosicion(animar) {
+  const x = Geo.lon2x(gps.pos.lon), y = Geo.lat2y(gps.pos.lat);
+  const z = Math.max(mapa.z, 15);
+  // situar la posición en el centro de la zona visible (entre la barra y la hoja)
+  const objetivoY = (64 + (mapa.h - $('#hoja').getBoundingClientRect().height)) / 2;
+  const dy = objetivoY - mapa.h / 2;
+  const W = 256 * Math.pow(2, z), c = Math.cos(-mapa.rot), s = Math.sin(-mapa.rot);
+  const cx = x - (-dy * s) / W, cy = y - (dy * c) / W;
+  if (animar) mapa.animarA(cx, cy, z, mapa.rot, 400); else mapa.setVista(cx, cy, z);
+}
+
+// ================= Brújula =================
+function rumboActual() {
+  if (brujula.rumbo != null && Date.now() - brujula.t < 3000) return brujula.rumbo;
+  if (gps.pos && gps.pos.rumboGPS != null) return gps.pos.rumboGPS;
+  return null;
+}
+function alOrientar(e) {
+  let r = null;
+  if (e.webkitCompassHeading != null) r = e.webkitCompassHeading;
+  else if (e.absolute && e.alpha != null) r = 360 - e.alpha;
+  if (r == null || isNaN(r)) return;
+  const giroPantalla = (screen.orientation && screen.orientation.angle) || 0;
+  r = (r + giroPantalla + 360) % 360;
+  // suavizado con vectores para evitar saltos en 0/360
+  const a = r * Math.PI / 180;
+  brujula.sx = brujula.sx * 0.8 + Math.sin(a) * 0.2;
+  brujula.sy = brujula.sy * 0.8 + Math.cos(a) * 0.2;
+  brujula.rumbo = (Math.atan2(brujula.sx, brujula.sy) * 180 / Math.PI + 360) % 360;
+  const antes = brujula.t;
+  brujula.t = Date.now();
+  if (brujula.t - antes > 120) { mapa.pintar(); actualizarDatos(); }
+}
+function iniciarBrujula() {
+  pararBrujula();
+  if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', alOrientar);
+  else addEventListener('deviceorientation', alOrientar);
+}
+function pararBrujula() {
+  removeEventListener('deviceorientationabsolute', alOrientar);
+  removeEventListener('deviceorientation', alOrientar);
+  brujula.rumbo = null;
+}
+
+// ================= Menú de la ruta =================
+$('#menu-ruta').addEventListener('click', () => abrirDialogo($('#dlg-menu')));
+$('#dlg-menu').addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  await cerrarDialogo($('#dlg-menu'));
+  const acc = b.dataset.accion;
+  if (acc === 'encuadrar') mapa.encuadrar(trk.caja, margenesMapa(), true);
+  else if (acc === 'offline') abrirOffline();
+  else if (acc === 'info') mostrarInfo();
+  else if (acc === 'invertir') invertirRuta();
+  else if (acc === 'renombrar') {
+    const n = await preguntar({ titulo: 'Cambiar el nombre', valor: ruta.nombre, si: 'Guardar' });
+    if (n) { ruta.nombre = n; await DB.guardarRuta(ruta); $('#titulo-ruta').textContent = n; }
+  } else if (acc === 'borrar') {
+    const ok = await preguntar({ titulo: 'Borrar la ruta', texto: `Se borrará «${ruta.nombre}»${ruta.offline ? ' y su mapa descargado' : ''}. No se puede deshacer.`, si: 'Borrar', peligro: true });
+    if (ok) { await DB.borrarRuta(ruta.id); ruta = null; trk = null; history.back(); toast('Ruta borrada'); }
+  }
+});
+
+function mostrarInfo() {
+  const s = ruta.resumen, d = [];
+  d.push('Distancia ' + fmtKm(s.distancia));
+  if (s.subida) d.push('Desnivel + ' + fmtM(s.subida), 'Desnivel − ' + fmtM(s.bajada), 'Altitud ' + fmtM(s.minEle) + ' – ' + fmtM(s.maxEle));
+  d.push(s.circular ? 'Circular' : 'Solo ida');
+  if (s.duracion) d.push('Tiempo del autor ' + fmtDuracion(s.duracion));
+  if (s.fecha) d.push('Grabada el ' + fmtFecha(s.fecha));
+  d.push('Importada el ' + fmtFecha(ruta.importada));
+  $('#info-titulo').textContent = ruta.nombre;
+  $('#info-datos').innerHTML = d.map(x => `<span>${esc(x)}</span>`).join('');
+  $('#info-desc').textContent = ruta.desc || 'Sin descripción.';
+  abrirDialogo($('#dlg-info'));
+}
+$('#info-cerrar').addEventListener('click', () => cerrarDialogo($('#dlg-info')));
+
+async function invertirRuta() {
+  const datos = await DB.track(ruta.id);
+  datos.puntos.reverse();
+  const t = Geo.preparar(datos.puntos);
+  ruta.resumen = Geo.resumen(t); ruta.mini = hacerMini(t);
+  await DB.guardarRuta(ruta, datos);
+  const vista = { cx: mapa.cx, cy: mapa.cy, z: mapa.z, rot: mapa.rot };
+  const gpsAntes = gps.activo;
+  await abrirRuta(ruta.id);
+  mapa.setVista(vista.cx, vista.cy, vista.z, vista.rot);
+  if (!gpsAntes && gps.activo) desactivarGPS();
+  toast('Sentido invertido');
+}
+
+// ================= Mapas sin conexión =================
+const offline = { descargando: false, cancelar: false };
+const Z_MIN_OFFLINE = 9;
+
+async function calcularOffline() {
+  const zmax = +$('#off-zmax').value, margen = +$('#off-margen').value;
+  const claves = Geo.teselasDelTrack(trk, Z_MIN_OFFLINE, zmax, margen, wpts);
+  const ya = await DB.existenTeselas(claves);
+  return { claves, ya, zmax, margen };
+}
+
+async function pintarCalculoOffline() {
+  $('#off-calculo').textContent = 'Calculando…';
+  const { claves, ya } = await calcularOffline();
+  const faltan = claves.length - ya.size;
+  $('#off-calculo').textContent = `${fmtNum(claves.length)} teselas` + (ya.size ? `, ${fmtNum(ya.size)} ya guardadas` : '') +
+    `. Descarga aproximada: ${faltan ? fmtMB(faltan * 26000) : 'nada'}.`;
+  $('#off-descargar').disabled = false;
+  $('#off-descargar').textContent = faltan ? 'Descargar' : 'Comprobar';
+}
+
+async function abrirOffline() {
+  const dlg = $('#dlg-offline');
+  const o = ruta.offline;
+  $('#off-zmax').value = o ? o.zmax : aj.zmax;
+  $('#off-margen').value = o ? o.margen : aj.margen;
+  $('#off-estado').textContent = o
+    ? `Mapa descargado el ${fmtFecha(o.fecha)}` + (o.fallos ? ` (faltaron ${o.fallos} teselas: vuelve a descargar para completarlo).` : '. La ruta se puede usar sin internet.')
+    : 'Descarga el mapa alrededor del track para usarlo sin cobertura. Hazlo con wifi.';
+  $('#off-borrar').hidden = !o;
+  $('#off-progreso').hidden = true; $('#off-progreso-texto').hidden = true;
+  $('#off-cerrar').textContent = 'Cerrar';
+  abrirDialogo(dlg);
+  pintarCalculoOffline();
+}
+$('#off-zmax').addEventListener('change', pintarCalculoOffline);
+$('#off-margen').addEventListener('change', pintarCalculoOffline);
+$('#off-cerrar').addEventListener('click', () => {
+  if (offline.descargando) { offline.cancelar = true; return; }
+  cerrarDialogo($('#dlg-offline'));
+});
+$('#off-borrar').addEventListener('click', async () => {
+  await DB.borrarTeselasDeRuta(ruta.id);
+  ruta.offline = null; await DB.guardarRuta(ruta);
+  mapa.cache.clear();
+  await cerrarDialogo($('#dlg-offline'));
+  toast('Mapa descargado borrado');
+  actualizarAvisoOffline();
+});
+
+$('#off-descargar').addEventListener('click', async () => {
+  if (offline.descargando) return;
+  if (!navigator.onLine) { toast('Necesitas conexión a internet para descargar'); return; }
+  offline.descargando = true; offline.cancelar = false;
+  const dlg = $('#dlg-offline');
+  const { claves, ya, zmax, margen } = await calcularOffline();
+  const pendientes = claves.filter(k => !ya.has(k));
+  dlg.dataset.bloqueado = '1';
+  $('#off-descargar').disabled = true; $('#off-borrar').hidden = true;
+  $('#off-zmax').disabled = $('#off-margen').disabled = true;
+  $('#off-cerrar').textContent = 'Cancelar';
+  $('#off-progreso').hidden = false; $('#off-progreso-texto').hidden = false;
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { }
+  await DB.marcarTeselas(Array.from(ya), ruta.id);
+
+  let hechas = 0, fallos = 0, bytes = 0;
+  const barra = $('#off-progreso div'), txt = $('#off-progreso-texto');
+  const pintar = () => {
+    const f = pendientes.length ? hechas / pendientes.length : 1;
+    barra.style.width = (f * 100).toFixed(1) + '%';
+    txt.textContent = `${fmtNum(hechas)} de ${fmtNum(pendientes.length)} · ${fmtMB(bytes)}` + (fallos ? ` · ${fallos} fallos` : '');
+  };
+  pintar();
+  let i = 0;
+  const trabajador = async () => {
+    while (i < pendientes.length && !offline.cancelar) {
+      const k = pendientes[i++];
+      const [z, x, y] = k.split('/').map(Number);
+      let ok = false;
+      for (let intento = 0; intento < 3 && !ok && !offline.cancelar; intento++) {
+        try {
+          const r = await fetch(URL_IGN(z, x, y));
+          if (!r.ok) throw new Error(r.status);
+          const b = await r.blob();
+          if (!b.size || !/^image\//.test(b.type)) throw new Error('vacía');
+          await DB.guardarTesela(k, b, ruta.id);
+          bytes += b.size; ok = true;
+        } catch (e) { await new Promise(r => setTimeout(r, 600 * (intento + 1))); }
+      }
+      if (!ok && !offline.cancelar) fallos++;
+      hechas++;
+      if (hechas % 5 === 0 || hechas === pendientes.length) pintar();
+    }
+  };
+  await Promise.all([1, 2, 3, 4, 5].map(trabajador));
+  pintar();
+  offline.descargando = false;
+  delete dlg.dataset.bloqueado;
+  $('#off-zmax').disabled = $('#off-margen').disabled = false;
+  $('#off-cerrar').textContent = 'Cerrar';
+  if (offline.cancelar) {
+    $('#off-progreso-texto').textContent += ' · Cancelado';
+    $('#off-descargar').disabled = false;
+    $('#off-descargar').textContent = 'Continuar';
+    if (ruta.offline) $('#off-borrar').hidden = false;
+    return;
+  }
+  ruta.offline = { fecha: Date.now(), zmax, margen, n: claves.length, fallos };
+  await DB.guardarRuta(ruta);
+  $('#off-estado').textContent = fallos
+    ? `Descarga terminada, pero faltan ${fallos} teselas. Pulsa «Descargar» otra vez para completarlas.`
+    : 'Mapa descargado. Ya puedes usar esta ruta sin internet.';
+  $('#off-borrar').hidden = false;
+  pintarCalculoOffline();
+});
+
+// ================= Ajustes =================
+async function cargarAjustesUI() {
+  $('#aj-tema').value = aj.tema; $('#aj-color').value = aj.color; $('#aj-grosor').value = aj.grosor;
+  $('#aj-gps-auto').checked = aj.gpsAuto; $('#aj-pantalla').checked = aj.pantalla; $('#aj-giro').checked = aj.giro;
+  $('#aj-fuera').value = aj.fuera; $('#aj-zmax').value = aj.zmax; $('#aj-margen').value = aj.margen;
+  $('#aj-version').textContent = 'Rutas ' + (await versionApp() || '');
+  const info = await DB.infoTeselas();
+  let txt = info.n ? `Mapas descargados: ${fmtNum(info.n)} teselas, ${fmtMB(info.bytes)}.` : 'No hay mapas descargados.';
+  try {
+    const e = await navigator.storage.estimate();
+    if (e.quota) txt += ` Espacio disponible para la app: ${fmtNum(e.quota / 1073741824, 1)} GB.`;
+  } catch (err) { }
+  $('#aj-almacen').textContent = txt;
+}
+[['#aj-tema', 'tema'], ['#aj-color', 'color'], ['#aj-grosor', 'grosor'], ['#aj-fuera', 'fuera'], ['#aj-zmax', 'zmax'], ['#aj-margen', 'margen']].forEach(([s, k]) =>
+  $(s).addEventListener('change', (e) => { aj[k] = e.target.value; guardarAjustes(); if (k === 'tema') aplicarTema(); }));
+[['#aj-gps-auto', 'gpsAuto'], ['#aj-pantalla', 'pantalla'], ['#aj-giro', 'giro']].forEach(([s, k]) =>
+  $(s).addEventListener('change', (e) => { aj[k] = e.target.checked; guardarAjustes(); if (k === 'giro' && mapa) mapa.o.permitirGiro = aj.giro; }));
+$('#aj-borrar-mapas').addEventListener('click', async () => {
+  if (!await preguntar({ titulo: 'Borrar mapas descargados', texto: 'Las rutas se conservan, pero sin internet no se verá el mapa de fondo.', si: 'Borrar', peligro: true })) return;
+  await DB.borrarTodasTeselas(); if (mapa) mapa.cache.clear();
+  cargarAjustesUI(); toast('Mapas borrados');
+});
+$('#aj-borrar-todo').addEventListener('click', async () => {
+  if (!await preguntar({ titulo: 'Borrar todo', texto: 'Se borrarán todas las rutas y los mapas descargados. No se puede deshacer.', si: 'Borrar todo', peligro: true })) return;
+  await DB.borrarTodo(); if (mapa) mapa.cache.clear();
+  cargarAjustesUI(); toast('Datos borrados');
+});
+
+// ================= Service worker y versión =================
+async function versionApp() {
+  if (!('caches' in window)) return '';
+  const k = (await caches.keys()).find(n => /^rutas-v\d+$/.test(n));
+  return k ? k.replace('rutas-', '') : '';
+}
+if ('serviceWorker' in navigator) {
+  const habiaControlador = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then(reg => reg.update().catch(() => { })).catch(() => { });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (habiaControlador && !offline.descargando) location.reload();
+  });
+}
+
+// ================= Arranque =================
+aplicarTema();
+(async () => {
+  await pintarLista();
+  $('#version').textContent = await versionApp();
+  await importarCompartidos();
+  // por si el service worker aún no había guardado la caché la primera vez
+  setTimeout(async () => { $('#version').textContent = await versionApp(); }, 1500);
+})();

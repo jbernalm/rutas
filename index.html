@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#2f6b3a">
+  <title>Rutas</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ INICIO ============ -->
+<section id="inicio" class="pantalla activa">
+  <header class="barra">
+    <h1>Rutas</h1>
+    <span id="version" class="version"></span>
+    <span class="hueco"></span>
+    <button class="icono" data-ir="ayuda" aria-label="Ayuda">?</button>
+    <button class="icono" data-ir="ajustes" aria-label="Ajustes">⚙</button>
+  </header>
+  <main class="contenido">
+    <ul id="lista" class="lista"></ul>
+    <div id="vacio" class="vacio" hidden>
+      <div class="vacio-icono">🥾</div>
+      <p><strong>Todavía no hay rutas.</strong></p>
+      <p>Descarga el GPX de una ruta (por ejemplo, desde Wikiloc: «Descargar → GPX») e impórtalo con el botón de abajo.</p>
+      <p>También puedes <strong>compartir</strong> un archivo GPX desde otra app y elegir «Rutas».</p>
+      <button id="ejemplo" class="boton secundario">Cargar una ruta de ejemplo</button>
+    </div>
+  </main>
+  <button id="importar" class="fab">＋ Importar GPX</button>
+  <input id="archivo" type="file" multiple hidden>
+</section>
+
+<!-- ============ MAPA ============ -->
+<section id="mapa" class="pantalla">
+  <canvas id="lienzo"></canvas>
+  <header class="barra flotante">
+    <button class="icono" id="volver" aria-label="Volver">‹</button>
+    <h2 id="titulo-ruta"></h2>
+    <button class="icono" id="menu-ruta" aria-label="Opciones">⋮</button>
+  </header>
+  <div id="aviso-offline" class="chip" hidden></div>
+
+  <div class="controles">
+    <button id="brujula" class="control" aria-label="Brújula: toca para poner el norte arriba">
+      <svg viewBox="0 0 40 40" id="aguja"><polygon points="20,4 25,20 15,20" fill="#d33"/><polygon points="20,36 25,20 15,20" fill="currentColor" opacity=".55"/><text x="20" y="13.5" text-anchor="middle" font-size="7" font-weight="700" fill="#fff">N</text></svg>
+    </button>
+    <button id="zoom-mas" class="control" aria-label="Acercar">＋</button>
+    <button id="zoom-menos" class="control" aria-label="Alejar">－</button>
+    <button id="gps" class="control gps" aria-label="Mi posición">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+  </div>
+  <div class="atribucion">© <a href="https://www.ign.es" target="_blank" rel="noopener">IGN</a> · CC BY 4.0</div>
+  <div class="escala"><span id="escala-barra"></span><span id="escala-texto"></span></div>
+
+  <div id="hoja" class="hoja">
+    <button id="asa" class="asa" aria-label="Mostrar u ocultar el perfil"><span></span></button>
+    <div id="estado-gps" class="estado-gps" hidden></div>
+    <div id="datos" class="datos"></div>
+    <div id="bloque-perfil" class="bloque-perfil">
+      <canvas id="perfil"></canvas>
+      <div id="sin-ele" class="nota" hidden>Este GPX no tiene altitudes.</div>
+    </div>
+  </div>
+
+  <div id="ficha" class="ficha" hidden>
+    <button class="icono cerrar" id="ficha-cerrar" aria-label="Cerrar">✕</button>
+    <h3 id="ficha-titulo"></h3>
+    <div id="ficha-datos" class="ficha-datos"></div>
+    <p id="ficha-desc"></p>
+    <div id="ficha-enlaces"></div>
+  </div>
+</section>
+
+<!-- ============ AJUSTES ============ -->
+<section id="ajustes" class="pantalla">
+  <header class="barra">
+    <button class="icono" data-atras aria-label="Volver">‹</button>
+    <h1>Ajustes</h1>
+  </header>
+  <main class="contenido formulario">
+    <h3>Aspecto</h3>
+    <label class="fila">Tema
+      <select id="aj-tema"><option value="auto">Automático</option><option value="claro">Claro</option><option value="oscuro">Oscuro</option></select>
+    </label>
+    <label class="fila">Color del track
+      <select id="aj-color">
+        <option value="#e6331a">Rojo</option><option value="#d81b8c">Magenta</option>
+        <option value="#1565d8">Azul</option><option value="#7b2fd0">Morado</option><option value="#111111">Negro</option>
+      </select>
+    </label>
+    <label class="fila">Grosor del track
+      <select id="aj-grosor"><option value="3">Fino</option><option value="5">Normal</option><option value="7">Grueso</option></select>
+    </label>
+
+    <h3>Mapa y GPS</h3>
+    <label class="fila">Activar el GPS al abrir una ruta <input type="checkbox" id="aj-gps-auto"></label>
+    <label class="fila">Mantener la pantalla encendida con el GPS activo <input type="checkbox" id="aj-pantalla"></label>
+    <label class="fila">Girar el mapa con dos dedos <input type="checkbox" id="aj-giro"></label>
+    <label class="fila">Avisar de «fuera de ruta» a partir de
+      <select id="aj-fuera"><option value="30">30 m</option><option value="50">50 m</option><option value="100">100 m</option></select>
+    </label>
+
+    <h3>Mapas sin conexión</h3>
+    <p class="nota" id="aj-almacen">Calculando…</p>
+    <label class="fila">Detalle al descargar
+      <select id="aj-zmax">
+        <option value="15">Medio (hasta 1:17.000)</option>
+        <option value="16">Alto (hasta 1:8.500)</option>
+        <option value="17">Máximo (hasta 1:4.000)</option>
+      </select>
+    </label>
+    <label class="fila">Margen alrededor del track
+      <select id="aj-margen"><option value="250">250 m</option><option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select>
+    </label>
+    <button id="aj-borrar-mapas" class="boton secundario">Borrar todos los mapas descargados</button>
+
+    <h3>Datos</h3>
+    <button id="aj-borrar-todo" class="boton peligro">Borrar todas las rutas y mapas</button>
+    <p class="nota" id="aj-version"></p>
+  </main>
+</section>
+
+<!-- ============ AYUDA ============ -->
+<section id="ayuda" class="pantalla">
+  <header class="barra">
+    <button class="icono" data-atras aria-label="Volver">‹</button>
+    <h1>Cómo se usa</h1>
+  </header>
+  <main class="contenido texto">
+    <h3>Importar rutas</h3>
+    <p>Descarga el archivo <strong>GPX</strong> de la ruta (en Wikiloc: «Descargar» → formato GPX) y pulsa <strong>＋ Importar GPX</strong>. Puedes elegir varios a la vez. Si la app está instalada, también puedes compartir el GPX desde otra app y elegir <strong>Rutas</strong>.</p>
+    <h3>El mapa</h3>
+    <p>Arrastra con un dedo para moverte y pellizca para acercar o alejar. Toca dos veces para acercar. Con dos dedos también puedes <strong>girar el mapa</strong> para orientarlo como quieras. La <strong>brújula</strong> de la derecha indica dónde está el norte del mapa; tócala para volver a poner el norte arriba.</p>
+    <p>El mapa es el topográfico del <strong>Instituto Geográfico Nacional</strong> y solo cubre España.</p>
+    <h3>Tu posición</h3>
+    <p>El botón <strong>◎</strong> activa el GPS. Toques sucesivos: activar y seguirte → (si mueves el mapa, deja de seguirte) volver a seguirte → apagar. El punto azul es tu posición; el círculo claro, el margen de error. El abanico indica hacia dónde mira el móvil (brújula).</p>
+    <p>Mientras estás sobre la ruta verás lo recorrido, los kilómetros y el desnivel que <strong>quedan</strong>, y tu sitio en el perfil. Si te alejas, aparece «Fuera de ruta» con la distancia al track.</p>
+    <p><strong>Importante:</strong> la app solo recibe el GPS mientras está abierta en pantalla. Con la opción «Mantener la pantalla encendida» activada, el móvil no se bloquea mientras el GPS está en uso (gasta más batería).</p>
+    <h3>Perfil y puntos de interés</h3>
+    <p>Pulsa la barrita de la hoja inferior para ver u ocultar el perfil. Arrastra el dedo por el perfil para ver ese punto en el mapa. Los puntos de interés del GPX salen en el mapa como chinchetas y en el perfil como triángulos; tócalos para ver su nombre y descripción.</p>
+    <h3>Sin conexión</h3>
+    <p>Antes de salir, abre la ruta y en <strong>⋮ → Mapa sin conexión</strong> descarga el mapa de la zona (el pasillo alrededor del track). Las rutas ya importadas siempre funcionan sin internet; el mapa, solo si lo has descargado.</p>
+  </main>
+</section>
+
+<!-- ============ DIÁLOGOS ============ -->
+<dialog id="dlg-menu" class="menu">
+  <button data-accion="encuadrar">Ver toda la ruta</button>
+  <button data-accion="offline">Mapa sin conexión…</button>
+  <button data-accion="info">Descripción de la ruta</button>
+  <button data-accion="invertir">Invertir el sentido</button>
+  <button data-accion="renombrar">Cambiar el nombre</button>
+  <button data-accion="borrar" class="peligro">Borrar la ruta</button>
+</dialog>
+
+<dialog id="dlg-offline" class="dialogo">
+  <h3>Mapa sin conexión</h3>
+  <p id="off-estado"></p>
+  <label class="fila">Detalle
+    <select id="off-zmax">
+      <option value="15">Medio (hasta 1:17.000)</option>
+      <option value="16">Alto (hasta 1:8.500)</option>
+      <option value="17">Máximo (hasta 1:4.000)</option>
+    </select>
+  </label>
+  <label class="fila">Margen
+    <select id="off-margen"><option value="250">250 m</option><option value="500">500 m</option><option value="1000">1 km</option><option value="2000">2 km</option></select>
+  </label>
+  <p id="off-calculo" class="nota"></p>
+  <div id="off-progreso" class="progreso" hidden><div></div></div>
+  <p id="off-progreso-texto" class="nota" hidden></p>
+  <div class="botones">
+    <button id="off-borrar" class="boton peligro" hidden>Borrar</button>
+    <span class="hueco"></span>
+    <button id="off-cerrar" class="boton secundario">Cerrar</button>
+    <button id="off-descargar" class="boton">Descargar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-confirmar" class="dialogo">
+  <h3 id="conf-titulo"></h3>
+  <p id="conf-texto"></p>
+  <input id="conf-input" type="text" hidden>
+  <div class="botones">
+    <span class="hueco"></span>
+    <button id="conf-no" class="boton secundario">Cancelar</button>
+    <button id="conf-si" class="boton">Aceptar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-info" class="dialogo">
+  <h3 id="info-titulo"></h3>
+  <div id="info-datos" class="ficha-datos"></div>
+  <p id="info-desc" class="desc-larga"></p>
+  <div class="botones"><span class="hueco"></span><button class="boton" id="info-cerrar">Cerrar</button></div>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="geo.js"></script>
+<script src="db.js"></script>
+<script src="mapa.js"></script>
+<script src="perfil.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
