@@ -130,3 +130,12 @@ dialog.menu .peligro { color: var(--peligro); }
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); z-index: 20;
   background: #222; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 15px; max-width: 90vw; text-align: center; box-shadow: var(--sombra); }
 #conf-texto { white-space: pre-line; }
+
+.barra-salida { display: flex; gap: 8px; margin-top: 8px; }
+.barra-salida .boton { flex: 1; padding: 9px 10px; }
+.en-curso { display: block; width: 100%; text-align: left; border: 0; margin-bottom: 10px; background: var(--posicion); color: #fff;
+  border-radius: 14px; padding: 12px 14px; box-shadow: var(--sombra); }
+.en-curso b { display: block; } .en-curso span { font-size: 14px; opacity: .9; }
+.ruta .desc-corta { font-size: 13px; color: var(--texto-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+textarea { width: 100%; font: inherit; color: var(--texto); background: var(--fondo); border: 1px solid var(--linea); border-radius: 10px; padding: 10px; resize: vertical; }
+#info-salidas:empty { display: none; }

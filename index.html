@@ -22,6 +22,7 @@
     <button class="icono" data-ir="ajustes" aria-label="Ajustes">⚙</button>
   </header>
   <main class="contenido">
+    <button id="en-curso" class="en-curso" hidden></button>
     <ul id="lista" class="lista"></ul>
     <div id="vacio" class="vacio" hidden>
       <div class="vacio-icono">🥾</div>
@@ -62,6 +63,11 @@
     <button id="asa" class="asa" aria-label="Mostrar u ocultar el perfil"><span></span></button>
     <div id="estado-gps" class="estado-gps" hidden></div>
     <div id="datos" class="datos"></div>
+    <div class="barra-salida">
+      <button id="sal-empezar" class="boton">▶ Empezar ruta</button>
+      <button id="sal-pausa" class="boton secundario" hidden>❚❚ Pausar</button>
+      <button id="sal-terminar" class="boton peligro" hidden>■ Terminar</button>
+    </div>
     <div id="bloque-perfil" class="bloque-perfil">
       <canvas id="perfil"></canvas>
       <div id="sin-ele" class="nota" hidden>Este GPX no tiene altitudes.</div>
@@ -142,6 +148,12 @@
     <p>El botón <strong>◎</strong> activa el GPS. Toques sucesivos: activar y seguirte → (si mueves el mapa, deja de seguirte) volver a seguirte → apagar. El punto azul es tu posición; el círculo claro, el margen de error. El abanico indica hacia dónde mira el móvil (brújula).</p>
     <p>Mientras estás sobre la ruta verás lo recorrido, los kilómetros y el desnivel que <strong>quedan</strong>, y tu sitio en el perfil. Si te alejas, aparece «Fuera de ruta» con la distancia al track.</p>
     <p><strong>Importante:</strong> la app solo recibe el GPS mientras está abierta en pantalla. Con la opción «Mantener la pantalla encendida» activada, el móvil no se bloquea mientras el GPS está en uso (gasta más batería).</p>
+    <h3>Empezar la ruta</h3>
+    <p>Pulsa <strong>▶ Empezar ruta</strong> cuando salgas. La app activa el GPS y empieza a contar el <strong>tiempo</strong> y la distancia que <strong>andas de verdad</strong> (aunque te salgas del track). También calcula lo que <strong>falta</strong> y la <strong>hora de llegada</strong>: al principio con el método MIDE (4 km/h en llano, 400 m/h de subida y 600 m/h de bajada) y, después del primer kilómetro, ajustado a tu ritmo en movimiento.</p>
+    <p>Con <strong>❚❚ Pausar</strong> se para el cronómetro (por ejemplo, para comer). Con <strong>■ Terminar</strong> se guarda la salida en la ruta y la puedes ver en ⋮ → «Descripción y salidas».</p>
+    <p>Si cierras la app o se apaga la pantalla, la salida no se pierde: al volver a abrir la ruta sigue contando. El tramo que hayas hecho con la app cerrada se cuenta en línea recta, así que la distancia andada será algo menor de la real.</p>
+    <h3>Descripción</h3>
+    <p>En ⋮ → «Descripción y salidas» → <strong>Editar</strong> puedes escribir o cambiar la descripción de la ruta. Al importar un GPX se usa la descripción que trae.</p>
     <h3>Perfil y puntos de interés</h3>
     <p>Pulsa la barrita de la hoja inferior para ver u ocultar el perfil. Arrastra el dedo por el perfil para ver ese punto en el mapa. Los puntos de interés del GPX salen en el mapa como chinchetas y en el perfil como triángulos; tócalos para ver su nombre y descripción.</p>
     <h3>Sin conexión</h3>
@@ -153,7 +165,7 @@
 <dialog id="dlg-menu" class="menu">
   <button data-accion="encuadrar">Ver toda la ruta</button>
   <button data-accion="offline">Mapa sin conexión…</button>
-  <button data-accion="info">Descripción de la ruta</button>
+  <button data-accion="info">Descripción y salidas</button>
   <button data-accion="invertir">Invertir el sentido</button>
   <button data-accion="renombrar">Cambiar el nombre</button>
   <button data-accion="borrar" class="peligro">Borrar la ruta</button>
@@ -197,8 +209,10 @@
 <dialog id="dlg-info" class="dialogo">
   <h3 id="info-titulo"></h3>
   <div id="info-datos" class="ficha-datos"></div>
+  <div id="info-salidas" class="nota"></div>
   <p id="info-desc" class="desc-larga"></p>
-  <div class="botones"><span class="hueco"></span><button class="boton" id="info-cerrar">Cerrar</button></div>
+  <textarea id="info-texto" rows="8" placeholder="Escribe aquí la descripción de la ruta" hidden></textarea>
+  <div class="botones"><button class="boton secundario" id="info-editar">Editar</button><span class="hueco"></span><button class="boton" id="info-cerrar">Cerrar</button></div>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>

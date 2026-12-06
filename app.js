@@ -8,6 +8,9 @@ const fmtKm = (m) => m < 1000 ? fmtNum(Math.round(m)) + ' m' : fmtNum(m / 1000, 
 const fmtM = (m) => fmtNum(Math.round(m)) + ' m';
 const fmtFecha = (t) => { const d = new Date(t); return String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear(); };
 const fmtDuracion = (ms) => { const min = Math.round(ms / 60000); return Math.floor(min / 60) + ' h ' + String(min % 60).padStart(2, '0') + ' min'; };
+const fmtCrono = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+const fmtCorta = (ms) => { const min = Math.max(0, Math.round(ms / 60000)); return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h ' + String(min % 60).padStart(2, '0'); };
+const fmtHora = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 const fmtMB = (b) => fmtNum(b / 1048576, b < 10485760 ? 1 : 0) + ' MB';
 const PUNTOS_CARDINALES = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
 const cardinal = (g) => PUNTOS_CARDINALES[Math.round(g / 45) % 8];
@@ -90,7 +93,11 @@ function preguntar({ titulo, texto, valor, si = 'Aceptar', peligro = false, solo
   if (valor != null) setTimeout(() => { inp.focus(); inp.select(); }, 50);
   return new Promise(ok => {
     let res = null;
-    const fin = () => { bSi.onclick = null; $('#conf-no').onclick = null; dlg.removeEventListener('close', fin); setTimeout(() => ok(res), 0); };
+    const fin = () => {
+      bSi.onclick = null; $('#conf-no').onclick = null; dlg.removeEventListener('close', fin);
+      const listo = () => setTimeout(() => ok(res), 0);
+      if (history.state && history.state.d === dlg.id) addEventListener('popstate', listo, { once: true }); else listo();
+    };
     bSi.onclick = async () => { res = valor != null ? inp.value.trim() : true; await cerrarDialogo(dlg); };
     $('#conf-no').onclick = () => cerrarDialogo(dlg);
     dlg.addEventListener('close', fin);
@@ -103,6 +110,14 @@ async function pintarLista() {
   const ul = $('#lista');
   ul.innerHTML = '';
   $('#vacio').hidden = rutas.length > 0;
+  const enc = $('#en-curso');
+  const rc = salida && rutas.find(x => x.id === salida.rutaId);
+  if (salida && !rc) { salida = null; guardarSalida(); }
+  enc.hidden = !rc;
+  if (rc) {
+    enc.innerHTML = `<b>▶ Ruta en curso: ${esc(rc.nombre)}</b><span>${salida.pausadaDesde ? 'En pausa · ' : ''}${fmtCrono(tiempoSalida())} · ${fmtKm(salida.distancia)} andados · toca para seguir</span>`;
+    enc.onclick = () => abrirRuta(rc.id);
+  }
   for (const r of rutas) {
     const li = document.createElement('li');
     li.className = 'ruta';
@@ -112,9 +127,11 @@ async function pintarLista() {
     li.innerHTML = `<canvas width="128" height="128"></canvas>
       <div class="cuerpo"><div class="nombre">${esc(r.nombre)}</div>
       <div class="cifras">${cifras.join(' · ')}</div>
+      ${r.desc ? `<div class="desc-corta">${esc(r.desc.split('\n')[0])}</div>` : ''}
       <div class="etiquetas">${s.circular ? '<span class="etiqueta gris">Circular</span>' : ''}
       ${r.nWpts ? `<span class="etiqueta gris">${r.nWpts} punto${r.nWpts > 1 ? 's' : ''}</span>` : ''}
-      ${r.offline ? '<span class="etiqueta">📥 Mapa guardado</span>' : ''}</div></div>`;
+      ${r.offline ? '<span class="etiqueta">📥 Mapa guardado</span>' : ''}
+      ${(r.salidas || []).length ? `<span class="etiqueta">✔ Hecha ${r.salidas.length === 1 ? '1 vez' : r.salidas.length + ' veces'}</span>` : ''}</div></div>`;
     dibujarMini(li.querySelector('canvas'), r.mini);
     li.addEventListener('click', () => abrirRuta(r.id));
     ul.appendChild(li);
@@ -280,10 +297,14 @@ async function abrirRuta(id) {
   actualizarAvisoOffline();
   mapa.rot = 0;
   requestAnimationFrame(() => mapa.encuadrar(trk.caja, margenesMapa(), false));
-  if (aj.gpsAuto) activarGPS(false);
+  pintarSalida();
+  if (salidaAqui()) { activarGPS(true); toast('Ruta en curso: sigue contando'); }
+  else if (aj.gpsAuto) activarGPS(false);
 }
 
 function salirDelMapa() {
+  if (salidaAqui()) toast('La ruta sigue en curso. Ábrela otra vez para seguir contando.', 3500);
+  clearInterval(pintarSalida._t);
   desactivarGPS();
   pararBrujula();
   $('#ficha').hidden = true;
@@ -447,7 +468,20 @@ function actualizarDatos() {
   if (!trk) return;
   const est = $('#estado-gps');
   let html;
-  if (gps.activo && gps.pos && gps.sobreRuta && gps.progreso != null) {
+  if (salidaAqui()) {
+    const p = gps.progreso, est = estimacion();
+    const hayP = p != null;
+    html = celda(fmtCrono(tiempoSalida()), salida.pausadaDesde ? 'En pausa' : 'Tiempo')
+      + celda(fmtKm(salida.distancia), 'Andado')
+      + celda(hayP ? fmtKm(trk.total - p) : '—', 'Quedan')
+      + celda(est ? fmtHora(Date.now() + est.ms) : '—', est && est.ajustado ? 'Llegada' : 'Llegada MIDE');
+    if (trk.tieneEle && hayP) html += celda('↑ ' + fmtM(trk.desnivelSubida - Geo.enDistancia(trk, trk.subida, p)), 'Subida rest.')
+      + celda('↓ ' + fmtM(trk.desnivelBajada - Geo.enDistancia(trk, trk.bajada, p)), 'Bajada rest.');
+    else html += celda('—', 'Subida rest.') + celda('—', 'Bajada rest.');
+    const kmh = salida.enMov > 60000 ? salida.distancia / 1000 / (salida.enMov / 3600000) : null;
+    html += celda(est ? fmtCorta(est.ms) : '—', 'Falta') + celda(kmh ? fmtNum(kmh, 1) : '—', 'km/h mov.');
+    perfil.setPosicion(hayP ? p : null);
+  } else if (gps.activo && gps.pos && gps.sobreRuta && gps.progreso != null) {
     const p = gps.progreso;
     html = celda(fmtKm(p), 'Recorrido') + celda(fmtKm(trk.total - p), 'Quedan');
     if (trk.tieneEle) {
@@ -457,8 +491,9 @@ function actualizarDatos() {
     perfil.setPosicion(p);
   } else {
     html = celda(fmtKm(trk.total), 'Distancia');
-    if (trk.tieneEle) html += celda('↑ ' + fmtM(trk.desnivelSubida), 'Desnivel +') + celda('↓ ' + fmtM(trk.desnivelBajada), 'Desnivel −') + celda(fmtM(trk.maxEle), 'Alt. máx.');
-    else html += celda('—', 'Desnivel') + celda('—', '') + celda('—', '');
+    const mide = fmtCorta(horasMIDE(trk.total, trk.desnivelSubida, trk.desnivelBajada) * 3600000);
+    if (trk.tieneEle) html += celda('↑ ' + fmtM(trk.desnivelSubida), 'Desnivel +') + celda('↓ ' + fmtM(trk.desnivelBajada), 'Desnivel −') + celda(mide, 'Tiempo est.');
+    else html += celda('—', 'Desnivel') + celda('—', '') + celda(mide, 'Tiempo est.');
     perfil.setPosicion(null);
   }
   $('#datos').innerHTML = html;
@@ -516,6 +551,7 @@ function desactivarGPS() {
 $('#gps').addEventListener('click', () => {
   if (!gps.activo) activarGPS(true);
   else if (!gps.siguiendo) { gps.siguiendo = true; pintarBotonGPS(); if (gps.pos) centrarEnPosicion(true); }
+  else if (salidaAqui()) { gps.siguiendo = false; pintarBotonGPS(); toast('Con la ruta empezada, el GPS sigue activo'); }
   else desactivarGPS();
 });
 
@@ -534,6 +570,7 @@ function nuevaPosicion(p) {
     const umbral = +aj.fuera + Math.min(50, gps.pos.acc * 0.5);
     gps.sobreRuta = pr.d <= umbral;
     if (gps.sobreRuta) gps.progreso = pr.progreso;
+    registrarSalida(gps.pos);
   }
   if (gps.siguiendo) centrarEnPosicion(!primera);
   else if (primera && trk) {
@@ -592,6 +629,102 @@ function pararBrujula() {
   brujula.rumbo = null;
 }
 
+// ================= Salida: empezar, pausar y terminar =================
+let salida = null;
+try { salida = JSON.parse(localStorage.getItem('rutas-salida') || 'null'); } catch (e) { }
+function guardarSalida() { if (salida) localStorage.setItem('rutas-salida', JSON.stringify(salida)); else localStorage.removeItem('rutas-salida'); }
+function salidaAqui() { return !!(salida && ruta && salida.rutaId === ruta.id); }
+function tiempoSalida() { return salida ? (salida.pausadaDesde || Date.now()) - salida.inicio - salida.pausas : 0; }
+
+// Método MIDE: 4 km/h en llano, 400 m/h subiendo, 600 m/h bajando (horas)
+function horasMIDE(dist, sub, baj) {
+  const th = dist / 1000 / 4, tv = sub / 400 + baj / 600;
+  return Math.max(th, tv) + Math.min(th, tv) / 2;
+}
+// Tiempo que falta (ms). Tras 1 km se ajusta a tu ritmo en movimiento.
+function estimacion() {
+  if (!trk || gps.progreso == null) return null;
+  const p = gps.progreso;
+  const acum = (arr, d) => Geo.enDistancia(trk, arr, d);
+  const h = horasMIDE(trk.total - p, trk.desnivelSubida - acum(trk.subida, p), trk.desnivelBajada - acum(trk.bajada, p));
+  let factor = 1;
+  if (salidaAqui() && salida.progresoInicio != null && p - salida.progresoInicio >= 1000 && salida.enMov > 600000) {
+    const p0 = salida.progresoInicio;
+    const hecho = horasMIDE(p - p0, acum(trk.subida, p) - acum(trk.subida, p0), acum(trk.bajada, p) - acum(trk.bajada, p0));
+    if (hecho > 0.05) factor = Math.max(0.4, Math.min(2.5, (salida.enMov / 3600000) / hecho));
+  }
+  return { ms: h * factor * 3600000, ajustado: factor !== 1 };
+}
+
+// Suma la distancia andada filtrando el ruido del GPS
+function registrarSalida(p) {
+  if (!salidaAqui() || salida.pausadaDesde || p.acc > 40) return;
+  if (salida.progresoInicio == null && gps.sobreRuta) salida.progresoInicio = gps.progreso;
+  const u = salida.ultimo;
+  if (!u) { salida.ultimo = { lat: p.lat, lon: p.lon, t: p.t }; guardarSalida(); return; }
+  const d = Geo.distancia(u.lat, u.lon, p.lat, p.lon);
+  if (d < Math.max(8, p.acc * 0.6)) return;
+  salida.distancia += d;
+  salida.enMov += Math.min(p.t - u.t, d / 0.3 * 1000); // no cuenta como movimiento estar parado mucho rato
+  salida.ultimo = { lat: p.lat, lon: p.lon, t: p.t };
+  guardarSalida();
+}
+
+function pintarSalida() {
+  const aqui = salidaAqui();
+  $('#sal-empezar').hidden = aqui;
+  $('#sal-pausa').hidden = $('#sal-terminar').hidden = !aqui;
+  if (aqui) $('#sal-pausa').textContent = salida.pausadaDesde ? '▶ Seguir' : '❚❚ Pausar';
+  clearInterval(pintarSalida._t);
+  if (aqui && !salida.pausadaDesde) pintarSalida._t = setInterval(() => { if (pantallaActual === 'mapa' && !document.hidden) actualizarDatos(); }, 1000);
+}
+
+async function empezarSalida() {
+  if (salida && !salidaAqui()) {
+    const otra = await DB.ruta(salida.rutaId);
+    if (otra && !await preguntar({ titulo: 'Hay otra ruta en curso', texto: `«${otra.nombre}» está empezada. Si empiezas esta, aquella se descarta sin guardarse.`, si: 'Empezar esta', peligro: true })) return;
+  }
+  if (gps.pos) {
+    const dIni = Geo.distancia(gps.pos.lat, gps.pos.lon, trk.lat[0], trk.lon[0]);
+    const dFin = Geo.distancia(gps.pos.lat, gps.pos.lon, trk.lat[trk.n - 1], trk.lon[trk.n - 1]);
+    if (!ruta.resumen.circular && dFin < 300 && dIni > 600) {
+      if (await preguntar({ titulo: 'Estás en el final de la ruta', texto: '¿Quieres invertir el sentido para recorrerla desde aquí?', si: 'Invertir' })) await invertirRuta();
+    } else if (dIni > 500 && !gps.sobreRuta) {
+      if (!await preguntar({ titulo: 'Estás lejos del inicio', texto: `El inicio está a ${fmtKm(dIni)} en línea recta. ¿Empezar igualmente?`, si: 'Empezar' })) return;
+    }
+  }
+  salida = { rutaId: ruta.id, inicio: Date.now(), pausas: 0, pausadaDesde: null, distancia: 0, enMov: 0, ultimo: null, progresoInicio: null };
+  guardarSalida();
+  if (!gps.activo) activarGPS(true);
+  else { gps.siguiendo = true; pintarBotonGPS(); if (gps.pos) centrarEnPosicion(true); }
+  if (gps.pos) registrarSalida(gps.pos);
+  pintarSalida(); actualizarDatos();
+  toast('¡Buena ruta! Cronómetro en marcha');
+}
+
+function pausarSalida() {
+  if (!salidaAqui()) return;
+  if (salida.pausadaDesde) { salida.pausas += Date.now() - salida.pausadaDesde; salida.pausadaDesde = null; salida.ultimo = null; }
+  else salida.pausadaDesde = Date.now();
+  guardarSalida(); pintarSalida(); actualizarDatos();
+}
+
+async function terminarSalida() {
+  if (!salidaAqui()) return;
+  if (!await preguntar({ titulo: 'Terminar la ruta', texto: `Llevas ${fmtCrono(tiempoSalida())} y ${fmtKm(salida.distancia)} andados. ¿Terminar y guardar la salida?`, si: 'Terminar' })) return;
+  const reg = { fecha: salida.inicio, duracion: tiempoSalida(), enMov: salida.enMov, distancia: salida.distancia };
+  ruta.salidas = (ruta.salidas || []).concat(reg);
+  await DB.guardarRuta(ruta);
+  salida = null; guardarSalida(); pintarSalida(); actualizarDatos();
+  let txt = `Tiempo total: ${fmtCorta(reg.duracion)}\nEn movimiento: ${fmtCorta(reg.enMov)}\nDistancia andada: ${fmtKm(reg.distancia)}`;
+  if (reg.enMov > 60000) txt += `\nVelocidad media en movimiento: ${fmtNum(reg.distancia / 1000 / (reg.enMov / 3600000), 1)} km/h`;
+  await preguntar({ titulo: '¡Ruta terminada!', texto: txt, si: 'Vale', soloAviso: true });
+}
+
+$('#sal-empezar').addEventListener('click', empezarSalida);
+$('#sal-pausa').addEventListener('click', pausarSalida);
+$('#sal-terminar').addEventListener('click', terminarSalida);
+
 // ================= Menú de la ruta =================
 $('#menu-ruta').addEventListener('click', () => abrirDialogo($('#dlg-menu')));
 $('#dlg-menu').addEventListener('click', async (e) => {
@@ -608,7 +741,7 @@ $('#dlg-menu').addEventListener('click', async (e) => {
     if (n) { ruta.nombre = n; await DB.guardarRuta(ruta); $('#titulo-ruta').textContent = n; }
   } else if (acc === 'borrar') {
     const ok = await preguntar({ titulo: 'Borrar la ruta', texto: `Se borrará «${ruta.nombre}»${ruta.offline ? ' y su mapa descargado' : ''}. No se puede deshacer.`, si: 'Borrar', peligro: true });
-    if (ok) { await DB.borrarRuta(ruta.id); ruta = null; trk = null; history.back(); toast('Ruta borrada'); }
+    if (ok) { if (salidaAqui()) { salida = null; guardarSalida(); clearInterval(pintarSalida._t); } await DB.borrarRuta(ruta.id); ruta = null; trk = null; history.back(); toast('Ruta borrada'); }
   }
 });
 
@@ -617,14 +750,36 @@ function mostrarInfo() {
   d.push('Distancia ' + fmtKm(s.distancia));
   if (s.subida) d.push('Desnivel + ' + fmtM(s.subida), 'Desnivel − ' + fmtM(s.bajada), 'Altitud ' + fmtM(s.minEle) + ' – ' + fmtM(s.maxEle));
   d.push(s.circular ? 'Circular' : 'Solo ida');
+  d.push('Tiempo MIDE ≈ ' + fmtCorta(horasMIDE(s.distancia, s.subida || 0, s.bajada || 0) * 3600000));
   if (s.duracion) d.push('Tiempo del autor ' + fmtDuracion(s.duracion));
   if (s.fecha) d.push('Grabada el ' + fmtFecha(s.fecha));
   d.push('Importada el ' + fmtFecha(ruta.importada));
   $('#info-titulo').textContent = ruta.nombre;
   $('#info-datos').innerHTML = d.map(x => `<span>${esc(x)}</span>`).join('');
   $('#info-desc').textContent = ruta.desc || 'Sin descripción.';
+  $('#info-desc').hidden = false; $('#info-texto').hidden = true; $('#info-editar').textContent = 'Editar';
+  const sal = (ruta.salidas || []).slice().reverse();
+  $('#info-salidas').innerHTML = sal.length ? '<strong>Tus salidas</strong><br>' + sal.map(x => `Hecha el ${fmtFecha(x.fecha)} en ${fmtCorta(x.duracion)} · ${fmtKm(x.distancia)} andados`).join('<br>') : '';
   abrirDialogo($('#dlg-info'));
 }
+async function guardarDescripcion() {
+  const ta = $('#info-texto');
+  if (ta.hidden) return;
+  ruta.desc = ta.value.trim();
+  await DB.guardarRuta(ruta);
+  ta.hidden = true;
+  $('#info-desc').hidden = false; $('#info-desc').textContent = ruta.desc || 'Sin descripción.';
+  $('#info-editar').textContent = 'Editar';
+  toast('Descripción guardada');
+}
+$('#info-editar').addEventListener('click', () => {
+  const ta = $('#info-texto');
+  if (!ta.hidden) return guardarDescripcion();
+  ta.value = ruta.desc || ''; ta.hidden = false; $('#info-desc').hidden = true;
+  $('#info-editar').textContent = 'Guardar';
+  ta.focus();
+});
+$('#dlg-info').addEventListener('close', guardarDescripcion);
 $('#info-cerrar').addEventListener('click', () => cerrarDialogo($('#dlg-info')));
 
 async function invertirRuta() {
@@ -632,6 +787,7 @@ async function invertirRuta() {
   datos.puntos.reverse();
   const t = Geo.preparar(datos.puntos);
   ruta.resumen = Geo.resumen(t); ruta.mini = hacerMini(t);
+  if (salidaAqui()) { salida.progresoInicio = null; guardarSalida(); }
   await DB.guardarRuta(ruta, datos);
   const vista = { cx: mapa.cx, cy: mapa.cy, z: mapa.z, rot: mapa.rot };
   const gpsAntes = gps.activo;
