@@ -1,9 +1,9 @@
 // sw.js — Funcionamiento sin conexión. SUBE LA VERSIÓN EN CADA CAMBIO.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'rutas-' + VERSION;
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'app.js',
-  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'
+  'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (e) => {

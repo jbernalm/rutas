@@ -89,7 +89,7 @@ const Geo = (() => {
 
   // ---------- Preparar un track para usarlo ----------
   // Devuelve arrays tipados con todo lo necesario para pintar y calcular.
-  function preparar(puntos) {
+  function preparar(puntos, umbral) {
     const n = puntos.length;
     const lat = new Float64Array(n), lon = new Float64Array(n);
     const nx = new Float64Array(n), ny = new Float64Array(n);  // Mercator normalizado
@@ -123,7 +123,7 @@ const Geo = (() => {
       }
       for (let j = ultimo + 1; j < n; j++) ele[j] = ele[ultimo];
       // Desnivel con umbral (filtra el ruido del GPS)
-      const UMBRAL = 4;
+      const UMBRAL = umbral || 4;
       let ref = ele[0], sub = 0, baj = 0;
       for (let i = 0; i < n; i++) {
         const d = ele[i] - ref;

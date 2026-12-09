@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#2f6b3a">
   <title>Rutas</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -32,6 +32,7 @@
       <button id="ejemplo" class="boton secundario">Cargar una ruta de ejemplo</button>
     </div>
   </main>
+  <button id="grabar" class="fab izq">● Grabar ruta</button>
   <button id="importar" class="fab">＋ Importar GPX</button>
   <input id="archivo" type="file" multiple hidden>
 </section>
@@ -67,11 +68,17 @@
       <button id="sal-empezar" class="boton">▶ Empezar ruta</button>
       <button id="sal-pausa" class="boton secundario" hidden>❚❚ Pausar</button>
       <button id="sal-terminar" class="boton peligro" hidden>■ Terminar</button>
+      <button id="sal-ahorro" class="boton secundario estrecho" hidden aria-label="Pantalla de ahorro">🌙</button>
     </div>
     <div id="bloque-perfil" class="bloque-perfil">
       <canvas id="perfil"></canvas>
       <div id="sin-ele" class="nota" hidden>Este GPX no tiene altitudes.</div>
     </div>
+  </div>
+
+  <div id="ahorro" class="ahorro" hidden>
+    <div id="ahorro-datos"></div>
+    <p class="ahorro-pie">Pantalla de ahorro · toca dos veces para volver al mapa</p>
   </div>
 
   <div id="ficha" class="ficha" hidden>
@@ -152,6 +159,11 @@
     <p>Pulsa <strong>▶ Empezar ruta</strong> cuando salgas. La app activa el GPS y empieza a contar el <strong>tiempo</strong> y la distancia que <strong>andas de verdad</strong> (aunque te salgas del track). También calcula lo que <strong>falta</strong> y la <strong>hora de llegada</strong>: al principio con el método MIDE (4 km/h en llano, 400 m/h de subida y 600 m/h de bajada) y, después del primer kilómetro, ajustado a tu ritmo en movimiento.</p>
     <p>Con <strong>❚❚ Pausar</strong> se para el cronómetro (por ejemplo, para comer). Con <strong>■ Terminar</strong> se guarda la salida en la ruta y la puedes ver en ⋮ → «Descripción y salidas».</p>
     <p>Si cierras la app o se apaga la pantalla, la salida no se pierde: al volver a abrir la ruta sigue contando. El tramo que hayas hecho con la app cerrada se cuenta en línea recta, así que la distancia andada será algo menor de la real.</p>
+    <p>Mientras haces la ruta se <strong>graba tu recorrido real</strong> y se dibuja en verde azulado. Al terminar puedes darle de 1 a 5 estrellas y escribir un comentario. En ⋮ → «Descripción y salidas» ves cada salida con su valoración, puedes cambiarla y puedes ver su recorrido en el mapa. Si hay tramos con la app cerrada o en pausa, salen en línea discontinua.</p>
+    <h3>Grabar una ruta tuya</h3>
+    <p>En el inicio, <strong>● Grabar ruta</strong> empieza a grabar sin ninguna ruta cargada: tiempo, km, desnivel y perfil. Al terminar le pones nombre, estrellas y comentario, y queda en tu lista como una ruta más («Grabada por ti»). El desnivel sale de la altitud del GPS, que es menos precisa que la del mapa.</p>
+    <h3>Batería</h3>
+    <p>La app solo recibe el GPS con la pantalla encendida y la app abierta. Lo que más gasta es la pantalla: con el botón <strong>🌙</strong> se pone una pantalla negra con lo básico en letra grande, que gasta mucho menos en los móviles con pantalla OLED. Toca dos veces para volver al mapa.</p>
     <h3>Descripción</h3>
     <p>En ⋮ → «Descripción y salidas» → <strong>Editar</strong> puedes escribir o cambiar la descripción de la ruta. Al importar un GPX se usa la descripción que trae.</p>
     <h3>Perfil y puntos de interés</h3>
@@ -213,6 +225,23 @@
   <p id="info-desc" class="desc-larga"></p>
   <textarea id="info-texto" rows="8" placeholder="Escribe aquí la descripción de la ruta" hidden></textarea>
   <div class="botones"><button class="boton secundario" id="info-editar">Editar</button><span class="hueco"></span><button class="boton" id="info-cerrar">Cerrar</button></div>
+</dialog>
+
+<dialog id="dlg-valorar" class="dialogo">
+  <h3 id="val-titulo"></h3>
+  <p id="val-resumen" class="pre"></p>
+  <label id="val-nombre-fila" class="campo">Nombre de la ruta<input id="val-nombre" type="text"></label>
+  <div class="campo">¿Qué tal ha ido?
+    <div id="val-estrellas" class="estrellas-elegir" data-n="0">
+      <button data-n="1" aria-label="1 estrella">★</button><button data-n="2" aria-label="2 estrellas">★</button><button data-n="3" aria-label="3 estrellas">★</button><button data-n="4" aria-label="4 estrellas">★</button><button data-n="5" aria-label="5 estrellas">★</button>
+    </div>
+  </div>
+  <label class="campo">Comentario<textarea id="val-comentario" rows="3" placeholder="Cómo estaba el camino, el tiempo, con quién fuiste…"></textarea></label>
+  <div class="botones">
+    <button id="val-descartar" class="boton peligro">Descartar</button>
+    <span class="hueco"></span>
+    <button id="val-guardar" class="boton">Guardar</button>
+  </div>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>

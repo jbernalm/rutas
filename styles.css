@@ -139,3 +139,27 @@ dialog.menu .peligro { color: var(--peligro); }
 .ruta .desc-corta { font-size: 13px; color: var(--texto-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
 textarea { width: 100%; font: inherit; color: var(--texto); background: var(--fondo); border: 1px solid var(--linea); border-radius: 10px; padding: 10px; resize: vertical; }
 #info-salidas:empty { display: none; }
+
+.fab.izq { right: auto; left: 16px; background: #b3261e; }
+.barra-salida .boton.estrecho { flex: none; width: 48px; padding: 9px 0; }
+.pre { white-space: pre-line; }
+.campo { display: block; margin-top: 12px; font-weight: 600; font-size: 14px; color: var(--texto-suave); }
+.campo input, .campo textarea { margin-top: 4px; width: 100%; font-weight: 400; }
+.estrellas-elegir { display: flex; gap: 4px; margin-top: 4px; }
+.estrellas-elegir button { background: none; border: 0; font-size: 38px; line-height: 1; padding: 0 2px; color: var(--linea); }
+.estrellas-elegir button.llena { color: #f2a900; }
+.estrellas { color: #f2a900; letter-spacing: 1px; }
+.etiqueta.estrellas-tag { background: #fff3cd; color: #8a5a00; }
+:root[data-tema="oscuro"] .etiqueta.estrellas-tag { background: #3a3014; color: #ffd36b; }
+.salida-fila { border-top: 1px solid var(--linea); padding: 8px 0; color: var(--texto); }
+.salida-com { color: var(--texto-suave); font-style: italic; white-space: pre-line; margin-top: 2px; }
+.salida-botones { display: flex; gap: 6px; margin-top: 6px; }
+.mini { background: var(--acento-claro); color: var(--acento-fuerte); border: 0; border-radius: 8px; padding: 5px 10px; font-size: 13px; }
+.ahorro { position: absolute; inset: 0; z-index: 10; background: #000; color: #d8d8d8; display: flex; flex-direction: column;
+  justify-content: center; align-items: center; text-align: center; padding: 20px; touch-action: manipulation; user-select: none; }
+#ahorro-datos div { margin: 14px 0; }
+#ahorro-datos b { display: block; font-size: 54px; font-weight: 600; line-height: 1.1; color: #e8e8e8; font-variant-numeric: tabular-nums; }
+#ahorro-datos span { font-size: 15px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .08em; }
+.ahorro-aviso { color: #ff8a80; font-size: 20px; }
+.ahorro-hora { color: #8a8a8a; font-size: 22px; margin-top: 18px; }
+.ahorro-pie { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 18px); font-size: 13px; color: #5a5a5a; }
