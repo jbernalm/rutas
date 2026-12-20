@@ -1,13 +1,19 @@
 // sw.js — Funcionamiento sin conexión. SUBE LA VERSIÓN EN CADA CAMBIO.
-const VERSION = 'v3';
+const VERSION = 'v6';
 const CACHE = 'rutas-' + VERSION;
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'app.js',
-  'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'
+  'manifest.webmanifest', 'manrope.woff2', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
+  // Cada archivo se pide con ?v= y sin caché HTTP, para no guardar una copia antigua de GitHub
+  e.waitUntil(caches.open(CACHE).then(c => Promise.all(ARCHIVOS.map(u =>
+    fetch(new Request(u + (u.includes('?') ? '&' : '?') + 'v=' + VERSION, { cache: 'reload' })).then(r => {
+      if (!r.ok) throw new Error('No se pudo descargar ' + u);
+      return c.put(u, r);
+    })
+  ))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -25,7 +31,7 @@ self.addEventListener('fetch', (e) => {
         const c = await caches.open('rutas-compartidos');
         let i = 0;
         for (const f of datos.getAll('gpx')) {
-          if (!f || !f.name) continue;
+          if (!f || !f.name || f.size > 20 * 1048576) continue; // como mucho 20 MB por archivo
           await c.put(new Request('./compartido/' + Date.now() + '-' + (i++) + '/' + encodeURIComponent(f.name)), new Response(f));
         }
       } catch (err) { }

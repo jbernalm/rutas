@@ -53,9 +53,9 @@ class Perfil {
     const X = (d) => m.izq + d / t.total * W;
     const Y = (e) => m.arriba + (1 - (e - e0) / (e1 - e0)) * H;
 
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = c('--texto-suave');
-    ctx.strokeStyle = c('--linea');
+    ctx.font = '600 11px Manrope, system-ui, sans-serif';
+    ctx.fillStyle = c('--c-tinta-suave');
+    ctx.strokeStyle = c('--c-borde');
     ctx.lineWidth = 1;
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     for (let e = e0; e <= e1 + 0.1; e += pasoE) {
@@ -92,11 +92,11 @@ class Perfil {
       pts.forEach(([x, y], i) => { if (x <= hastaX) i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
       ctx.strokeStyle = linea; ctx.lineWidth = 1.6; ctx.stroke();
     };
-    dibujarArea(Infinity, c('--perfil-relleno'), c('--acento'));
-    if (this.posicion != null) dibujarArea(X(this.posicion), c('--perfil-hecho'), c('--acento-fuerte'));
+    dibujarArea(Infinity, c('--perfil-relleno'), c('--perfil-linea'));
+    if (this.posicion != null) dibujarArea(X(this.posicion), c('--perfil-hecho'), c('--perfil-hecho-linea'));
 
     // waypoints
-    ctx.fillStyle = c('--wpt');
+    ctx.fillStyle = c('--c-acento-trazo');
     for (const w of this.wpts) {
       const x = X(w.d);
       ctx.beginPath(); ctx.moveTo(x, m.arriba + H); ctx.lineTo(x - 4, m.arriba + H - 7); ctx.lineTo(x + 4, m.arriba + H - 7); ctx.closePath(); ctx.fill();
@@ -111,16 +111,16 @@ class Perfil {
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
       if (etiqueta) {
         const txt = (d / 1000).toFixed(2).replace('.', ',') + ' km · ' + Math.round(p) + ' m';
-        ctx.font = '600 12px system-ui, sans-serif';
+        ctx.font = '700 12px Manrope, system-ui, sans-serif';
         const tw = ctx.measureText(txt).width + 12;
         let bx = Math.max(m.izq, Math.min(m.izq + W - tw, x - tw / 2));
-        ctx.fillStyle = c('--panel'); ctx.globalAlpha = 0.95;
+        ctx.fillStyle = c('--c-superficie'); ctx.globalAlpha = 0.95;
         ctx.fillRect(bx, m.arriba, tw, 18); ctx.globalAlpha = 1;
-        ctx.fillStyle = c('--texto'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = c('--c-tinta'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
         ctx.fillText(txt, bx + 6, m.arriba + 9);
       }
     };
-    if (this.posicion != null) marcador(this.posicion, c('--posicion'), this.cursor == null);
-    if (this.cursor != null) marcador(this.cursor, c('--texto'), true);
+    if (this.posicion != null) marcador(this.posicion, c('--c-posicion'), this.cursor == null);
+    if (this.cursor != null) marcador(this.cursor, c('--c-tinta'), true);
   }
 }
