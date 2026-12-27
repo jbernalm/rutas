@@ -114,6 +114,7 @@ async function pintarLista() {
   const ul = $('#lista');
   ul.innerHTML = '';
   $('#vacio').hidden = rutas.length > 0;
+  Copia.pintarAviso();
   const enc = $('#en-curso');
   const rc = salida && !salida.libre && rutas.find(x => x.id === salida.rutaId);
   if (salida && !salida.libre && !rc) { salida = null; guardarSalida(); }
@@ -1332,6 +1333,7 @@ $('#off-descargar').addEventListener('click', async () => {
 
 // ================= Ajustes =================
 async function cargarAjustesUI() {
+  Copia.pintarEstado();
   pintarChipsAjustes();
   $('#aj-gps-auto').checked = aj.gpsAuto; $('#aj-pantalla').checked = aj.pantalla; $('#aj-giro').checked = aj.giro;
   $('#aj-version').textContent = 'Rutas ' + (await versionApp() || '');
@@ -1368,6 +1370,7 @@ $('#aj-borrar-mapas').addEventListener('click', async () => {
 $('#aj-borrar-todo').addEventListener('click', async () => {
   if (!await preguntar({ titulo: 'Borrar todo', texto: 'Se borrarán todas las rutas, tus salidas y recorridos grabados (también una salida o grabación en curso) y los mapas descargados. No se puede deshacer.', si: 'Borrar todo', peligro: true })) return;
   await DB.borrarTodo(); if (mapa) mapa.cache.clear();
+  Copia.olvidar();
   // también la salida en curso (con sus posiciones GPS) y los GPX compartidos sin importar
   salida = null; guardarSalida(); verGrab = null; trkGrab = null; clearInterval(pintarSalida._t);
   try { await caches.delete('rutas-compartidos'); } catch (e) { }
@@ -1389,6 +1392,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // ================= Arranque =================
+Copia.iniciar();
 aplicarTema();
 (async () => {
   await pintarLista();

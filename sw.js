@@ -1,8 +1,8 @@
 // sw.js — Funcionamiento sin conexión. SUBE LA VERSIÓN EN CADA CAMBIO.
-const VERSION = 'v6';
+const VERSION = 'v8';
 const CACHE = 'rutas-' + VERSION;
 const ARCHIVOS = [
-  './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'app.js',
+  './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'cripto.js', 'copia.js', 'app.js',
   'manifest.webmanifest', 'manrope.woff2', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'
 ];
 
