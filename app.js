@@ -149,7 +149,7 @@ async function pintarLista() {
     li.className = 'ruta';
     const s = r.resumen;
     if (Enlaces.esPendiente(r)) {
-      li.innerHTML = `<span class="mini-enlace">${ico('link-simple')}</span>
+      li.innerHTML = `${Imagenes.mini(r) ? `<img class="mini-captura" alt="" src="${Imagenes.mini(r)}">` : `<span class="mini-enlace">${ico('link-simple')}</span>`}
         <div class="cuerpo"><div class="nombre">${esc(r.nombre)}</div>
         <div class="cifras">Enlace de ${esc(Enlaces.sitio(r.enlace))}</div>
         ${r.desc ? `<div class="desc-corta">${esc(r.desc.split('\n')[0])}</div>` : ''}
@@ -383,17 +383,20 @@ async function importarCompartidos(recibido) {
         const gpx = todo.find(x => /<gpx[\s>]/i.test(x));    // hay apps que mandan el GPX como texto
         if (gpx) archivos.push(new File([gpx.slice(Math.max(0, gpx.search(/<\?xml|<gpx[\s>]/i)))], 'Ruta compartida.gpx'));
         else { titulo = String(d.title || ''); texto = String(d.text || ''); for (const x of todo) enlace = enlace || Enlaces.buscarURL(x); }
-      } else archivos.push(new File([await r.blob()], decodeURIComponent(partes.pop())));
+      } else archivos.push(await (async () => { const b = await r.blob(); return new File([b], decodeURIComponent(partes.pop()), { type: b.type }); })());
     } catch (e) { }
     await c.delete(req);
   }
+  const imagenes = archivos.filter(f => f.type.startsWith('image/'));
+  archivos = archivos.filter(f => !imagenes.includes(f));
   if (enlace) {
-    // Con un enlace, lo que no sea un GPX (una foto de la ruta, por ejemplo) no importa
+    // Con un enlace, la imagen que venga con él es la de la ruta; otros archivos que no sean un GPX no importan
     const buenos = [];
     for (const f of archivos) { try { comprobarArchivo(f); Geo.leerGPX(await f.text(), f.name); buenos.push(f); } catch (e) { } }
     if (buenos.length) return importarArchivos(buenos, enlace);
-    if (!archivos.length || Enlaces.numWikiloc(enlace)) return Enlaces.guardar(enlace, titulo, texto);
+    if (!archivos.length || Enlaces.numWikiloc(enlace)) return Enlaces.guardar(enlace, titulo, texto, imagenes[0]);
   }
+  if (imagenes.length && !archivos.length && !avisos.length) return Enlaces.recibirCaptura(imagenes[0]);
   if (!archivos.length && !avisos.length) avisos.push('Lo que has compartido no tiene ningún enlace ni ningún GPX.');
   await importarArchivos(archivos, null, avisos);
 }
@@ -1213,9 +1216,18 @@ function mostrarInfo() {
   $('#info-datos').innerHTML = d.map(x => `<span>${esc(x)}</span>`).join('');
   $('#info-desc').textContent = ruta.desc || 'Sin descripción.';
   $('#info-desc').hidden = false; $('#info-texto').hidden = true; $('#info-editar').textContent = 'Editar';
+  pintarImagenInfo();
   pintarSalidasInfo();
   abrirDialogo($('#dlg-info'));
 }
+function pintarImagenInfo() {
+  $('#info-ver').hidden = !Imagenes.tiene(ruta);
+  Imagenes.pintar($('#info-img'), ruta.captura);
+}
+$('#info-ver').addEventListener('click', () => Imagenes.ver(ruta, (p) => {
+  if (p.captura) Object.assign(ruta, p); else { delete ruta.captura; delete ruta.capMini; }
+  pintarImagenInfo();
+}));
 async function pintarSalidasInfo() {
   const sal = (ruta.salidas || []).map((x, i) => [x, i]).reverse();
   const datos = await DB.track(ruta.id);
@@ -1493,6 +1505,7 @@ if ('serviceWorker' in navigator) {
 // ================= Arranque =================
 Copia.iniciar();
 Enlaces.iniciar();
+Imagenes.iniciar();
 aplicarTema();
 (async () => {
   await pintarLista();

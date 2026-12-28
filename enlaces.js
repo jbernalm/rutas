@@ -39,10 +39,11 @@ const Enlaces = (() => {
   const sitio = (url) => { try { return /(^|\.)(wikiloc\.com|loc\.wiki)$/.test(new URL(url).hostname) ? 'Wikiloc' : new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return 'la web'; } };
 
   // ---------- Nombre ----------
+  const limpio = (t) => String(t || '').replace(/https?:\/\/\S+/gi, ' ').replace(/^\s*wikiloc\s*[|:–-]\s*/i, '').replace(/\s*[|–-]\s*wikiloc.*$/i, '').replace(/\s+/g, ' ').trim().replace(/[\s:–-]+$/, '');
+  const generico = (t) => t.length < 3 || /wikiloc|echa un vistazo|mira (esta|la|mi)|check out|take a look|te comparto|he encontrado/i.test(t);
+  const lineas = (t) => String(t || '').slice(0, 20000).split(/\r?\n/);
   function nombreDe(url, titulo, texto) {
-    const limpio = (t) => String(t || '').replace(/https?:\/\/\S+/gi, ' ').replace(/^\s*wikiloc\s*[|:–-]\s*/i, '').replace(/\s*[|–-]\s*wikiloc.*$/i, '').replace(/\s+/g, ' ').trim().replace(/[\s:–-]+$/, '');
-    const generico = (t) => t.length < 3 || /wikiloc|echa un vistazo|mira (esta|la|mi)|check out|take a look|te comparto|he encontrado/i.test(t);
-    for (const t of [titulo, texto]) {
+    for (const t of [titulo].concat(lineas(texto))) {
       const comillas = String(t || '').match(/[«“"]([^»”"]{3,150})[»”"]/);
       for (const c of [comillas && comillas[1], t]) { const n = limpio(c); if (n && n.length <= 150 && !generico(n)) return n; }
     }
@@ -52,6 +53,10 @@ const Enlaces = (() => {
     if (n.length > 2 && /[a-z]/i.test(n)) return n[0].toUpperCase() + n.slice(1);
     const w = numWikiloc(url);
     return w ? 'Ruta de Wikiloc ' + w : 'Ruta de ' + sitio(url);
+  }
+  // Lo que venga en el texto además del enlace, el nombre y las frases hechas
+  function notaDe(nombre, texto) {
+    return lineas(texto).map(limpio).filter(l => l && l !== nombre && !(l.length < 120 && (generico(l) || (l.includes(nombre) && l.length < nombre.length + 40)))).join('\n').slice(0, 5000);
   }
   const VACIAS = new Set('de la el los las del por para con una uno ruta track gpx wikiloc senderismo circular desde hasta www com'.split(' '));
   const palabras = (s) => new Set(String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(p => p.length > 2 && !VACIAS.has(p)));
@@ -64,15 +69,19 @@ const Enlaces = (() => {
   }
 
   // ---------- Guardar un enlace ----------
-  async function guardar(url, titulo, texto) {
+  async function guardar(url, titulo, texto, imagen) {
     const k = clave(url);
     const ya = (await DB.rutas()).find(r => r.enlace && clave(r.enlace) === k);
     if (ya) {
+      if (imagen && !Imagenes.tiene(ya)) { try { await Imagenes.guardar(ya.id, imagen); } catch (err) { } }
       toast('Ya la tenías guardada');
       return esPendiente(ya) ? abrir(ya.id) : abrirRuta(ya.id);
     }
     const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    await DB.guardarRuta({ id, nombre: nombreDe(url, titulo, texto), desc: '', enlace: url, importada: Date.now(), offline: null, salidas: [] });
+    const nombre = nombreDe(url, titulo, texto);
+    let foto = {};
+    if (imagen) { try { foto = await Imagenes.preparar(imagen); } catch (err) { } }
+    await DB.guardarRuta(Object.assign({ id, nombre, desc: notaDe(nombre, texto), enlace: url, importada: Date.now(), offline: null, salidas: [] }, foto));
     if (aj.filtro === 'hechas') { aj.filtro = 'pendientes'; guardarAjustes(); }
     await pintarLista();
     toast('Enlace guardado en Pendientes');
@@ -86,6 +95,25 @@ const Enlaces = (() => {
     return guardar(url, '', t);
   }
 
+  // ---------- Captura compartida desde otra app ----------
+  async function recibirCaptura(archivo) {
+    const l = (await DB.rutas()).filter(esPendiente).sort((a, b) => b.importada - a.importada);
+    if (!l.length) return preguntar({ titulo: 'No se ha guardado nada', texto: 'Las imágenes se añaden a un enlace pendiente y no tienes ninguno. Comparte primero la ruta y después la captura.', si: 'Vale', soloAviso: true });
+    let p;
+    try { p = await Imagenes.preparar(archivo); }
+    catch (err) { return preguntar({ titulo: 'No se ha guardado nada', texto: `«${archivo.name}»: ${err.message}.`, si: 'Vale', soloAviso: true }); }
+    Imagenes.pintar($('#ele-img'), p.captura); $('#ele-img').hidden = false;
+    const id = await elegirDe(l, { titulo: '¿De qué ruta es esta imagen?', texto: '', no: 'Cancelar' });
+    $('#ele-img').hidden = true; Imagenes.pintar($('#ele-img'), null);
+    if (!id) return toast('No se ha guardado la imagen');
+    const m = await DB.ruta(id);
+    if (!m) return;
+    await DB.guardarRuta(Object.assign(m, p));
+    await pintarLista();
+    toast('Imagen guardada');
+    abrir(id);
+  }
+
   // ---------- Ficha del enlace ----------
   let actual = null;
   async function abrir(id) {
@@ -95,8 +123,31 @@ const Enlaces = (() => {
     $('#enl-nombre').value = actual.nombre; $('#enl-nota').value = actual.desc || '';
     $('#enl-web').href = limpiarURL(actual.enlace) || '#';
     $('#enl-web span').textContent = 'Abrir en ' + s;
+    pintarImagen();
     pintarHechas();
     if (!$('#dlg-enlace').open) abrirDialogo($('#dlg-enlace'));
+  }
+  function pintarImagen() {
+    const hay = Imagenes.tiene(actual);
+    $('#enl-ver').hidden = !hay; $('#enl-imagen').hidden = hay;
+    Imagenes.pintar($('#enl-img'), hay ? actual.captura : null);
+  }
+  // La imagen se guarda aparte: aquí solo se actualiza la ficha, sin tocar lo que se esté escribiendo
+  function alCambiarImagen(p) {
+    if (!actual) return;
+    actual.captura = p.captura; actual.capMini = p.capMini;
+    if (!p.captura) { delete actual.captura; delete actual.capMini; }
+    pintarImagen();
+  }
+  async function pegarNota() {
+    let t = '';
+    try { t = (await navigator.clipboard.readText()).trim(); }
+    catch (err) { $('#enl-nota').focus(); return toast('Mantén pulsado el recuadro y elige «Pegar»', 4000); }
+    if (!t) return toast('No hay texto copiado');
+    const ta = $('#enl-nota');
+    ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + t.slice(0, 20000);
+    await guardarFicha();
+    toast('Texto pegado en la nota');
   }
   function pintarHechas() {
     const sal = actual.salidas || [];
@@ -134,10 +185,16 @@ const Enlaces = (() => {
   async function elegir(g) {
     const l = (await DB.rutas()).filter(esPendiente).map(r => ({ r, p: parecido(r, g) })).sort((a, b) => b.p - a.p || b.r.importada - a.r.importada);
     if (!l.length || !(/wikiloc/i.test(g.creador || '') || l[0].p >= 0.5)) return null;
+    return elegirDe(l.map(x => x.r), { titulo: '¿De qué ruta pendiente es?', no: 'Es otra ruta',
+      texto: `Has importado «${g.nombre}». Si es una de tus rutas pendientes, elígela: conserva su nombre, su nota y su enlace.` });
+  }
+  function elegirDe(l, { titulo, texto, no }) {
     const dlg = $('#dlg-elegir');
-    $('#ele-texto').textContent = `Has importado «${g.nombre}». Si es una de tus rutas pendientes, elígela: conserva su nombre, su nota y su enlace.`;
-    $('#ele-lista').innerHTML = l.map(({ r }) => `<button data-id="${esc(r.id)}">${ico('link-simple')}<span>${esc(r.nombre)}</span></button>`).join('');
+    $('#ele-titulo').textContent = titulo; $('#ele-nueva').textContent = no;
+    $('#ele-texto').textContent = texto; $('#ele-texto').hidden = !texto;
+    $('#ele-lista').innerHTML = l.map(r => `<button data-id="${esc(r.id)}">${Imagenes.mini(r) ? `<img class="mini-img" alt="" src="${Imagenes.mini(r)}">` : ico('link-simple')}<span>${esc(r.nombre)}</span></button>`).join('');
     abrirDialogo(dlg);
+    $('#ele-lista').scrollTop = 0;
     return new Promise(ok => {
       let res = null;
       const fin = () => {
@@ -167,7 +224,10 @@ const Enlaces = (() => {
 
   function iniciar() {
     const dlg = $('#dlg-enlace');
-    dlg.addEventListener('close', async () => { await guardarFicha(); if (pantallaActual === 'inicio') pintarLista(); });
+    dlg.addEventListener('close', async () => { Imagenes.pintar($('#enl-img'), null); await guardarFicha(); if (pantallaActual === 'inicio') pintarLista(); });
+    $('#enl-ver').addEventListener('click', () => Imagenes.ver(actual, alCambiarImagen));
+    $('#enl-imagen').addEventListener('click', () => Imagenes.elegir(actual.id, alCambiarImagen));
+    $('#enl-pegar').addEventListener('click', pegarNota);
     $('#enl-cerrar').addEventListener('click', () => cerrarDialogo(dlg));
     $('#enl-gpx').addEventListener('click', () => $('#archivo-enlace').click());
     $('#archivo-enlace').addEventListener('change', async (e) => {
@@ -211,5 +271,5 @@ const Enlaces = (() => {
     });
     $('#anadir-enlace').addEventListener('click', pedir);
   }
-  return { iniciar, esPendiente, limpiarURL, buscarURL, numWikiloc, clave, sitio, nombreDe, guardar, abrir, unir, delGPX, elegir, marcarHecha };
+  return { iniciar, esPendiente, limpiarURL, buscarURL, numWikiloc, clave, sitio, nombreDe, notaDe, recibirCaptura, guardar, abrir, unir, delGPX, elegir, marcarHecha };
 })();

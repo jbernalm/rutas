@@ -292,3 +292,13 @@ a.boton { text-decoration: none; }
 .ele-lista button:active { background: var(--c-secundario-tenue); }
 .ele-lista button span { overflow-wrap: anywhere; }
 #ele-texto { overflow-wrap: anywhere; }
+
+/* Imágenes de las rutas */
+.mini-captura { width: 64px; height: 64px; flex: none; border-radius: 8px; border: 1px solid var(--c-borde); object-fit: cover; }
+.ver-captura { display: block; width: 100%; height: 160px; margin: 0 0 12px; padding: 0; border: 1px solid var(--c-borde); border-radius: var(--radio); background: var(--c-superficie); overflow: hidden; }
+.ver-captura img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+#info-ver { margin: 12px 0 0; }
+.img-grande { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; }
+.ele-img { display: block; max-width: 100%; height: 150px; margin: 0 auto 12px; border-radius: 8px; border: 1px solid var(--c-borde); }
+.ele-lista .mini-img { width: 36px; height: 36px; border-radius: 6px; object-fit: cover; flex: none; }
+#dlg-enlace, #dlg-info { max-height: 92vh; }

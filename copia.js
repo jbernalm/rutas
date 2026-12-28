@@ -22,7 +22,7 @@ const Copia = (() => {
 
   // Resumen corto de lo que hay, para saber si ha cambiado algo desde la última copia
   function marcaDe(rutas) {
-    const t = JSON.stringify(rutas.map(r => [r.id, r.nombre, r.desc || '', r.enlace || '', r.nota || '', r.salidas || []]).sort((a, b) => a[0] < b[0] ? -1 : 1));
+    const t = JSON.stringify(rutas.map(r => [r.id, r.nombre, r.desc || '', r.enlace || '', r.nota || '', r.salidas || []].concat(r.captura ? [r.captura.size] : [])).sort((a, b) => a[0] < b[0] ? -1 : 1));
     let h1 = 5381, h2 = 52711;
     for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = (h1 * 33 ^ c) >>> 0; h2 = (h2 * 31 + c) >>> 0; }
     return h1.toString(36) + h2.toString(36);
@@ -35,7 +35,13 @@ const Copia = (() => {
   async function crear(dek, sobre) {
     const rutas = await DB.rutas(), tracks = [];
     for (const r of rutas) { const t = await DB.track(r.id); if (t) tracks.push(t); }
-    const datos = { rutas: rutas.map(r => Object.assign({}, r, { offline: null })), tracks };
+    const datos = { rutas: [], tracks };
+    for (const r of rutas) {
+      const d = Object.assign({}, r, { offline: null });
+      delete d.captura; delete d.capMini;
+      if (Imagenes.tiene(r)) d.captura = await Imagenes.aBase64(r.captura);
+      datos.rutas.push(d);
+    }
     let bytes = te.encode(JSON.stringify(datos));
     const comprimido = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
     if (comprimido) bytes = await pasar(bytes, new CompressionStream('gzip'));
@@ -125,6 +131,8 @@ const Copia = (() => {
       let l = null;
       try { l = limpiarRuta(m, m && tracks.get(m.id)); } catch (e) { }
       if (!l) { res.malas++; continue; }
+      const foto = m.captura ? await Imagenes.deBase64(m.captura) : null;
+      if (foto) Object.assign(l.meta, foto);
       const k = l.meta.enlace && Enlaces.clave(l.meta.enlace);
       let id = aqui.has(l.meta.id) ? l.meta.id : l.track && porHuella.get(huella(l.track.puntos));
       // Por el enlace, solo si alguno de los dos está sin GPX: dos trazados distintos son dos rutas
@@ -153,7 +161,9 @@ const Copia = (() => {
       const faltaDesc = !meta.desc && l.meta.desc;
       const faltaEnlace = !meta.enlace && l.meta.enlace;
       if (faltaEnlace) meta.enlace = l.meta.enlace;
-      if (nuevas.length || faltaDesc || faltaEnlace || ganaTrack) {
+      const faltaFoto = foto && !Imagenes.tiene(meta);
+      if (faltaFoto) Object.assign(meta, foto);
+      if (nuevas.length || faltaDesc || faltaEnlace || faltaFoto || ganaTrack) {
         meta.salidas = (meta.salidas || []).concat(nuevas).sort((a, b) => a.fecha - b.fecha);
         if (track && l.track) track.grabaciones = (track.grabaciones || []).concat(l.track.grabaciones.filter(g => ids.has(g.id)));
         if (faltaDesc) meta.desc = l.meta.desc;

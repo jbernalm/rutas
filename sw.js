@@ -1,8 +1,8 @@
 // sw.js — Funcionamiento sin conexión. SUBE LA VERSIÓN EN CADA CAMBIO.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = 'rutas-' + VERSION;
 const ARCHIVOS = [
-  './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'cripto.js', 'copia.js', 'enlaces.js', 'app.js',
+  './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'cripto.js', 'copia.js', 'imagenes.js', 'enlaces.js', 'app.js',
   'manifest.webmanifest', 'manrope.woff2', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'
 ];
 
@@ -35,7 +35,7 @@ self.addEventListener('fetch', (e) => {
         for (const f of datos.getAll('gpx')) {
           if (!f || typeof f === 'string' || (!f.name && !f.size)) continue;
           const nombre = f.name || 'Ruta compartida.gpx';
-          if (/^(image|audio|video)\//.test(f.type)) await json('compartido-no', i++, { aviso: `«${nombre}» no es un GPX.` });
+          if (/^(audio|video)\//.test(f.type)) await json('compartido-no', i++, { aviso: `«${nombre}» no es un GPX.` });
           else if (f.size > 20 * 1048576) await json('compartido-no', i++, { aviso: `«${nombre}» es demasiado grande (máximo 20 MB).` });
           else await c.put(new Request('./compartido/' + t + '-' + (i++) + '/' + encodeURIComponent(nombre)), new Response(f));
         }
