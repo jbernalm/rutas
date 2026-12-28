@@ -88,7 +88,13 @@ const Copia = (() => {
     return l;
   }
   function limpiarRuta(m, t) {
-    if (!m || typeof m !== 'object' || !ID.test(m.id) || !t) return null;
+    if (!m || typeof m !== 'object' || !ID.test(m.id)) return null;
+    const enlace = Enlaces.limpiarURL(m.enlace);
+    if (!t) {                                   // enlace pendiente, todavía sin GPX
+      if (!enlace || m.resumen) return null;
+      return { meta: { id: m.id, nombre: txt(m.nombre, 500) || 'Ruta sin nombre', desc: txt(m.desc, 100000), enlace, importada: num(m.importada, 0, T_MAX) || Date.now(), offline: null,
+        salidas: (Array.isArray(m.salidas) ? m.salidas : []).map(limpiarSalida).filter(Boolean) }, track: null };
+    }
     const puntos = limpiarPuntos(t.puntos);
     if (puntos.length < 2) return null;
     const waypoints = (Array.isArray(t.waypoints) ? t.waypoints : []).filter(w => w && typeof w === 'object' && Math.abs(w.lat) <= 90 && Math.abs(w.lon) <= 180);
@@ -97,6 +103,7 @@ const Copia = (() => {
     const meta = { id: m.id, nombre: txt(m.nombre, 500) || 'Ruta sin nombre', desc: txt(m.desc, 100000), resumen: Geo.resumen(tp), mini: hacerMini(tp), nWpts: waypoints.length,
       importada: num(m.importada, 0, T_MAX) || Date.now(), offline: null, salidas: (Array.isArray(m.salidas) ? m.salidas : []).map(limpiarSalida).filter(Boolean) };
     if (umbral !== undefined) meta.umbral = umbral;
+    if (enlace) meta.enlace = enlace;
     if (m.origen === 'grabada') meta.origen = 'grabada';
     const grabaciones = (Array.isArray(t.grabaciones) ? t.grabaciones : []).filter(g => g && ID.test(g.id)).map(g => ({ id: g.id, puntos: limpiarPuntos(g.puntos) })).filter(g => g.puntos.length);
     return { meta, track: { id: m.id, puntos, waypoints, grabaciones } };
@@ -106,9 +113,10 @@ const Copia = (() => {
   const huella = (puntos) => { const f = (p) => p[0].toFixed(5) + ',' + p[1].toFixed(5); return [puntos.length, f(puntos[0]), f(puntos[puntos.length >> 1]), f(puntos[puntos.length - 1])].join('|'); };
   async function anadir(datos) {
     const res = { rutas: 0, salidas: 0, iguales: 0, malas: 0 };
-    const aqui = new Map(), porHuella = new Map();
+    const aqui = new Map(), porHuella = new Map(), porEnlace = new Map();
     for (const r of await DB.rutas()) {
       aqui.set(r.id, r);
+      if (r.enlace) porEnlace.set(Enlaces.clave(r.enlace), r.id);
       const t = await DB.track(r.id);
       if (t && t.puntos.length) porHuella.set(huella(t.puntos), r.id);
     }
@@ -117,24 +125,40 @@ const Copia = (() => {
       let l = null;
       try { l = limpiarRuta(m, m && tracks.get(m.id)); } catch (e) { }
       if (!l) { res.malas++; continue; }
-      const id = aqui.has(l.meta.id) ? l.meta.id : porHuella.get(huella(l.track.puntos));
+      const k = l.meta.enlace && Enlaces.clave(l.meta.enlace);
+      let id = aqui.has(l.meta.id) ? l.meta.id : l.track && porHuella.get(huella(l.track.puntos));
+      // Por el enlace, solo si alguno de los dos está sin GPX: dos trazados distintos son dos rutas
+      if (!id && k && porEnlace.has(k) && (!l.track || Enlaces.esPendiente(aqui.get(porEnlace.get(k))))) id = porEnlace.get(k);
       if (!id) {
         await DB.guardarRuta(l.meta, l.track);
-        aqui.set(l.meta.id, l.meta); porHuella.set(huella(l.track.puntos), l.meta.id);
+        aqui.set(l.meta.id, l.meta);
+        if (l.track) porHuella.set(huella(l.track.puntos), l.meta.id);
+        if (k) porEnlace.set(k, l.meta.id);
         res.rutas++; res.salidas += l.meta.salidas.length;
         continue;
       }
       // Ya la tengo (aunque se importara otra vez): solo se añaden las salidas que falten
-      const meta = await DB.ruta(id), track = await DB.track(id);
-      if (!track) { res.malas++; continue; }
+      const meta = await DB.ruta(id);
+      let track = await DB.track(id);
+      const ganaTrack = !track && l.track && Enlaces.esPendiente(meta);   // aquí era un enlace y la copia trae su GPX
+      if (ganaTrack) {
+        track = { id, puntos: l.track.puntos, waypoints: l.track.waypoints };
+        Object.assign(meta, { resumen: l.meta.resumen, mini: l.meta.mini, nWpts: l.meta.nWpts });
+        if (l.meta.umbral !== undefined) meta.umbral = l.meta.umbral;
+        porHuella.set(huella(track.puntos), id); aqui.set(id, meta);
+      }
+      if (!track && !Enlaces.esPendiente(meta)) { res.malas++; continue; }
       const nuevas = l.meta.salidas.filter(s => !(meta.salidas || []).some(x => x.id === s.id) && !esSalidaRepetida(meta, s));
       const ids = new Set(nuevas.map(s => s.id));
       const faltaDesc = !meta.desc && l.meta.desc;
-      if (nuevas.length || faltaDesc) {
+      const faltaEnlace = !meta.enlace && l.meta.enlace;
+      if (faltaEnlace) meta.enlace = l.meta.enlace;
+      if (nuevas.length || faltaDesc || faltaEnlace || ganaTrack) {
         meta.salidas = (meta.salidas || []).concat(nuevas).sort((a, b) => a.fecha - b.fecha);
-        track.grabaciones = (track.grabaciones || []).concat(l.track.grabaciones.filter(g => ids.has(g.id)));
+        if (track && l.track) track.grabaciones = (track.grabaciones || []).concat(l.track.grabaciones.filter(g => ids.has(g.id)));
         if (faltaDesc) meta.desc = l.meta.desc;
         await DB.guardarRuta(meta, track);
+        if (ganaTrack) { res.rutas++; res.salidas += nuevas.length; continue; }
       }
       if (nuevas.length) res.salidas += nuevas.length; else res.iguales++;
     }

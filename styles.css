@@ -30,7 +30,7 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--c-dominante); color: var(--c-tinta);
   font: 15px/1.4 Manrope, system-ui, -apple-system, "Segoe UI", sans-serif; overscroll-behavior: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
-select, input[type=text], input[type=password], textarea { font: 400 16px Manrope, system-ui, sans-serif; color: var(--c-tinta); background: var(--c-dominante);
+select, input[type=text], input[type=password], input[type=date], textarea { font: 400 16px Manrope, system-ui, sans-serif; color: var(--c-tinta); background: var(--c-dominante);
   border: 1px solid var(--c-borde); border-radius: var(--radio); padding: 9px 12px; }
 select:focus, input:focus, textarea:focus { outline: 2px solid var(--c-secundario); outline-offset: 0; }
 [hidden] { display: none !important; }
@@ -272,3 +272,23 @@ textarea { width: 100%; resize: vertical; }
 :root[data-tema="oscuro"] #dlg-frase .error { color: #ff9479; }
 .fr-otra { margin-top: 4px; padding: 0; }
 #conf-texto { overflow-wrap: anywhere; }
+
+/* Filtros, enlaces pendientes y marcar como hecha */
+.filtro { margin-bottom: 12px; }
+.filtro .chip { min-height: 40px; }
+.filtro .chip span { font-weight: 600; opacity: .75; }
+.centrada { text-align: center; padding: 20px 0 8px; }
+.anadir-enlace { display: flex; margin: 8px auto 0; }
+.mini-enlace { width: 64px; height: 64px; flex: none; border-radius: 8px; border: 1px dashed var(--c-secundario); display: grid; place-items: center; color: var(--c-secundario); }
+:root[data-tema="oscuro"] .mini-enlace { color: var(--c-tinta); }
+.mini-enlace .i { width: 28px; height: 28px; }
+.campo.primero { margin-top: 0; }
+.enl-botones { display: grid; gap: 8px; margin-top: 16px; }
+a.boton { text-decoration: none; }
+#enl-hechas:not(:empty) { margin-top: 12px; border-bottom: 1px solid var(--c-borde); }
+.ele-lista { display: grid; gap: 8px; max-height: 45vh; overflow-y: auto; }
+.ele-lista button { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; text-align: left; font-weight: 700; background: var(--c-superficie);
+  border: 1px solid var(--c-borde); border-radius: var(--radio); }
+.ele-lista button:active { background: var(--c-secundario-tenue); }
+.ele-lista button span { overflow-wrap: anywhere; }
+#ele-texto { overflow-wrap: anywhere; }

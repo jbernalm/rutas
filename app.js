@@ -24,9 +24,10 @@ function toast(txt, ms = 2600) {
 }
 
 // ================= Ajustes =================
-const AJ_DEF = { tema: 'auto', color: '#e6331a', grosor: '5', gpsAuto: true, pantalla: true, giro: true, fuera: '50', zmax: '16', margen: '500' };
+const AJ_DEF = { tema: 'auto', color: '#e6331a', grosor: '5', gpsAuto: true, pantalla: true, giro: true, fuera: '50', zmax: '16', margen: '500', filtro: 'todas' };
 let aj = Object.assign({}, AJ_DEF);
 try { Object.assign(aj, JSON.parse(localStorage.getItem('rutas-ajustes') || '{}')); } catch (e) { }
+if (!['todas', 'pendientes', 'hechas'].includes(aj.filtro)) aj.filtro = 'todas';
 const guardarAjustes = () => localStorage.setItem('rutas-ajustes', JSON.stringify(aj));
 
 function aplicarTema() {
@@ -110,10 +111,25 @@ function preguntar({ titulo, texto, valor, si = 'Aceptar', no = 'Cancelar', peli
 
 // ================= Lista de rutas =================
 async function pintarLista() {
+  const turno = pintarLista._n = (pintarLista._n || 0) + 1;
   const rutas = (await DB.rutas()).sort((a, b) => b.importada - a.importada);
+  if (turno !== pintarLista._n) return;      // hay otro repintado más reciente en marcha
   const ul = $('#lista');
   ul.innerHTML = '';
   $('#vacio').hidden = rutas.length > 0;
+  // Hecha = con alguna salida; pendiente = sin ninguna, tenga GPX o sea solo un enlace
+  const hecha = (r) => (r.salidas || []).length > 0;
+  const grupos = { todas: rutas, pendientes: rutas.filter(r => !hecha(r)), hechas: rutas.filter(hecha) };
+  const visibles = grupos[aj.filtro];
+  $('#filtro').hidden = !rutas.length;
+  $('#filtro').querySelectorAll('[data-v]').forEach(b => {
+    const on = b.dataset.v === aj.filtro;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    b.querySelector('span').textContent = fmtNum(grupos[b.dataset.v].length);
+  });
+  $('#anadir-enlace').hidden = !!rutas.length && aj.filtro === 'hechas';
+  $('#sin-filtro').hidden = !rutas.length || visibles.length > 0;
+  $('#sin-filtro').textContent = aj.filtro === 'hechas' ? 'Todavía no has hecho ninguna.' : 'No te queda ninguna pendiente.';
   Copia.pintarAviso();
   const enc = $('#en-curso');
   const rc = salida && !salida.libre && rutas.find(x => x.id === salida.rutaId);
@@ -128,10 +144,23 @@ async function pintarLista() {
       <span>${fmtCrono(tiempoSalida())} · ${fmtKm(salida.distancia)} andados</span></span>${ico('caret-right')}`;
     enc.onclick = () => salida.libre ? abrirGrabacion() : abrirRuta(rc.id);
   }
-  for (const r of rutas) {
+  for (const r of visibles) {
     const li = document.createElement('li');
     li.className = 'ruta';
     const s = r.resumen;
+    if (Enlaces.esPendiente(r)) {
+      li.innerHTML = `<span class="mini-enlace">${ico('link-simple')}</span>
+        <div class="cuerpo"><div class="nombre">${esc(r.nombre)}</div>
+        <div class="cifras">Enlace de ${esc(Enlaces.sitio(r.enlace))}</div>
+        ${r.desc ? `<div class="desc-corta">${esc(r.desc.split('\n')[0])}</div>` : ''}
+        <div class="etiquetas">${mediaEstrellas(r.salidas) ? `<span class="etiqueta estrellas-tag">${ico('star-f')}${fmtNum(mediaEstrellas(r.salidas), 1)}</span>` : ''}
+        ${hecha(r) ? `<span class="etiqueta destacada">${ico('check')}Hecha ${r.salidas.length === 1 ? '1 vez' : r.salidas.length + ' veces'}</span>` : ''}
+        <span class="etiqueta">Falta el GPX</span></div></div>
+        <span class="abrir">${ico('caret-right')}</span>`;
+      li.addEventListener('click', () => Enlaces.abrir(r.id));
+      ul.appendChild(li);
+      continue;
+    }
     const cifras = [fmtKm(s.distancia)];
     if (s.subida) cifras.push('↑ ' + fmtM(s.subida), '↓ ' + fmtM(s.bajada));
     li.innerHTML = `<canvas width="128" height="128"></canvas>
@@ -150,6 +179,11 @@ async function pintarLista() {
     ul.appendChild(li);
   }
 }
+
+$('#filtro').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-v]');
+  if (b) { aj.filtro = b.dataset.v; guardarAjustes(); pintarLista(); }
+});
 
 function dibujarMini(cv, mini) {
   const ctx = cv.getContext('2d');
@@ -183,12 +217,29 @@ $('#archivo').addEventListener('change', async (e) => {
   await importarArchivos(archivos);
 });
 
-async function importarTexto(xml, nombreArchivo) {
-  const g = Geo.leerGPX(xml, nombreArchivo);
+// Un GPX con horas que viene de una app de grabar es algo que ya has andado: se guarda también como salida
+const APPS_GRABAR = /geo ?tracker|opentracks|osmand/i;
+function anotarGrabada(meta, track, g) {
+  if (!APPS_GRABAR.test(g.creador || '')) return;
+  const rec = datosRecorrido(g.puntos);
+  if (!rec.conHoras) return;
+  const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  meta.salidas = (meta.salidas || []).concat({ id, fecha: rec.fecha, duracion: rec.duracion, enMov: rec.enMov, distancia: rec.t.total, estrellas: 0, comentario: '', origen: 'gpx' });
+  track.grabaciones = (track.grabaciones || []).concat({ id, puntos: rec.pts });
+}
+
+async function importarTexto(xml, nombreArchivo, enlace) {
+  return guardarGPX(Geo.leerGPX(xml, nombreArchivo), enlace);
+}
+async function guardarGPX(g, enlace) {
   const t = Geo.preparar(g.puntos);
   const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const meta = { id, nombre: g.nombre, desc: g.desc, resumen: Geo.resumen(t), mini: hacerMini(t), nWpts: g.waypoints.length, importada: Date.now(), offline: null };
-  await DB.guardarRuta(meta, { id, puntos: g.puntos, waypoints: g.waypoints });
+  const web = [enlace].concat(g.enlaces).map(u => Enlaces.limpiarURL(u)).find(u => u && Enlaces.numWikiloc(u));
+  if (web) meta.enlace = web;
+  const track = { id, puntos: g.puntos, waypoints: g.waypoints };
+  anotarGrabada(meta, track, g);
+  await DB.guardarRuta(meta, track);
   return meta;
 }
 
@@ -197,42 +248,47 @@ function comprobarArchivo(f) {
   if (f.size > MAX_GPX) throw new Error('el archivo es demasiado grande (máximo 20 MB)');
 }
 
-async function importarArchivos(archivos) {
-  if (!archivos.length) return;
-  if (archivos.length === 1) {
-    // ¿Es el recorrido de una ruta que ya tengo? (por ejemplo, grabado con otra app)
-    let g = null, tN = null;
-    try { comprobarArchivo(archivos[0]); g = Geo.leerGPX(await archivos[0].text(), archivos[0].name); tN = Geo.preparar(g.puntos); } catch (e) { g = null; }
-    if (g) {
-      const m = await buscarRutaParecida(tN);
-      if (m) {
-        const r = await preguntar({
+// «enlace»: dirección de Wikiloc que ha llegado junto con el archivo; «avisos»: archivos que ya se han rechazado
+async function importarArchivos(archivos, enlace = null, avisos = []) {
+  if (!archivos.length && !avisos.length) return;
+  let ok = 0, ultima = null, unida = false;
+  const errores = avisos.slice();
+  for (const f of archivos) {
+    try {
+      comprobarArchivo(f);
+      const g = Geo.leerGPX(await f.text(), f.name);
+      const e = archivos.length === 1 ? enlace : null;
+      // 1. ¿Es el GPX de un enlace pendiente? (mismo número de ruta de Wikiloc)
+      let p = await Enlaces.delGPX(g, e);
+      if (!p && archivos.length === 1) {
+        // 2. ¿Es el recorrido de una ruta que ya tengo? (por ejemplo, grabado con otra app)
+        const m = await buscarRutaParecida(Geo.preparar(g.puntos));
+        if (m && await preguntar({
           titulo: '¿Es un recorrido de una ruta tuya?',
           texto: `Este GPX coincide con «${m.r.nombre}» (pasa por el ${Math.round(m.f2 * 100)} % de la ruta). Puedes añadirlo como una salida de esa ruta, con sus km reales y tu valoración, o guardarlo como una ruta nueva.`,
           si: 'Añadir como salida', no: 'Ruta nueva'
-        });
-        if (r) {
+        })) {
           const reg = await anadirRecorrido(m.r.id, g);
           await pintarLista();
           if (reg) { await abrirRuta(m.r.id); verRecorrido(reg.id); toast('Salida añadida a «' + m.r.nombre + '»'); }
           return;
         }
+        // 3. ¿Puede ser de algún enlace pendiente?
+        const id = m ? null : await Enlaces.elegir(g);
+        if (id) p = { id };
       }
-    }
-  }
-  let ok = 0, ultima = null;
-  const errores = [];
-  for (const f of archivos) {
-    try {
-      comprobarArchivo(f);
-      ultima = await importarTexto(await f.text(), f.name);
+      ultima = p ? await Enlaces.unir(p.id, g) : await guardarGPX(g, e);
+      unida = !!p;
       ok++;
-    } catch (err) { errores.push(f.name + ': ' + err.message); }
+    } catch (err) { errores.push(`«${f.name}»: ${err.message}`); }
   }
   await pintarLista();
-  if (errores.length) await preguntar({ titulo: ok ? `${ok === 1 ? 'Importada 1 ruta' : 'Importadas ' + ok + ' rutas'}; ${errores.length === 1 ? '1 archivo' : errores.length + ' archivos'} con errores` : 'No se pudo importar', texto: errores.join('\n'), si: 'Vale', soloAviso: true });
-  else if (ok === 1) { toast('Ruta importada'); abrirRuta(ultima.id); }
-  else toast(`${ok} rutas importadas`);
+  if (errores.length) await preguntar({ titulo: ok ? `${ok === 1 ? 'Importada 1 ruta' : 'Importadas ' + ok + ' rutas'}; ${errores.length === 1 ? '1 archivo' : errores.length + ' archivos'} con errores` : 'No se ha guardado nada', texto: errores.join('\n'), si: 'Vale', soloAviso: true });
+  else if (ok === 1) {
+    const s = !unida && (ultima.salidas || [])[0];
+    toast(unida ? 'GPX unido a «' + ultima.nombre + '»' : s ? 'Ruta guardada como hecha el ' + fmtFecha(s.fecha) : 'Ruta guardada');
+    abrirRuta(ultima.id);
+  } else toast(`${ok} rutas guardadas`);
 }
 
 // ---------- Recorridos grabados con otras apps ----------
@@ -290,33 +346,56 @@ async function anadirRecorrido(rutaId, g) {
     await preguntar({ titulo: 'Ya tienes esta salida', texto: `«${meta.nombre}» ya tiene una salida del ${fmtFecha(reg.fecha)} con la misma distancia. No se añade otra vez.`, si: 'Vale', soloAviso: true });
     return null;
   }
+  // Si ese día ya estaba marcada a mano, puede ser la misma salida
+  let manual = (meta.salidas || []).find(s => s.origen === 'manual' && fmtFecha(s.fecha) === fmtFecha(reg.fecha));
+  if (manual && !await preguntar({ titulo: '¿Es la misma salida?', texto: `Marcaste «${meta.nombre}» como hecha el ${fmtFecha(reg.fecha)}. Si es la misma, el recorrido se une a ella y conserva tu valoración.`, si: 'Es la misma', no: 'Es otra' })) manual = null;
   let resumen = `Fecha: ${fmtFecha(reg.fecha)}\nDistancia: ${fmtKm(reg.distancia)}`;
   if (rec.conHoras) resumen += `\nTiempo total: ${fmtCorta(reg.duracion)}\nEn movimiento: ${fmtCorta(reg.enMov)}`;
   else resumen += '\nEl GPX no trae horas, así que no se sabe el tiempo.';
   if (rec.t.tieneEle) resumen += `\nDesnivel: ↑ ${fmtM(rec.t.desnivelSubida)} · ↓ ${fmtM(rec.t.desnivelBajada)}`;
-  const v = await valorar({ titulo: 'Salida de «' + meta.nombre + '»', resumen });
+  const v = await valorar({ titulo: 'Salida de «' + meta.nombre + '»', resumen, estrellas: manual ? manual.estrellas : 0, comentario: manual ? manual.comentario : '' });
+  if (manual) { reg.estrellas = manual.estrellas; reg.comentario = manual.comentario; }
   if (v && v !== 'descartar') { reg.estrellas = v.estrellas; reg.comentario = v.comentario; }
-  meta.salidas = (meta.salidas || []).concat(reg);
+  meta.salidas = (meta.salidas || []).filter(s => s !== manual).concat(reg);
   datos.grabaciones = (datos.grabaciones || []).concat({ id: reg.id, puntos: rec.pts });
   await DB.guardarRuta(meta, datos);
   if (ruta && ruta.id === meta.id) ruta.salidas = meta.salidas;
   return reg;
 }
 
-// Archivos recibidos al compartir desde otra app (los deja el service worker)
-async function importarCompartidos() {
+// Lo recibido al compartir desde otra app (lo deja el service worker): archivos, un texto con un enlace o los dos
+async function importarCompartidos(recibido) {
   if (!('caches' in window)) return;
   const c = await caches.open('rutas-compartidos');
   const claves = await c.keys();
-  if (!claves.length) return;
-  const archivos = [];
+  if (!claves.length && !recibido) return;
+  if (!claves.length) return importarArchivos([], null, ['No se ha podido leer lo que has compartido. Prueba otra vez o usa «Importar GPX».']);
+  let archivos = [], enlace = null, titulo = '', texto = '';
+  const avisos = [];
   for (const req of claves) {
     const r = await c.match(req);
-    const nombre = decodeURIComponent(req.url.split('/').pop());
-    archivos.push(new File([await r.blob()], nombre));
+    const partes = new URL(req.url).pathname.split('/');
+    try {
+      if (partes.includes('compartido-no')) avisos.push(String((await r.json()).aviso));
+      else if (partes.includes('compartido-texto')) {
+        const d = await r.json();
+        const todo = [d.url, d.text, d.title].filter(x => typeof x === 'string');
+        const gpx = todo.find(x => /<gpx[\s>]/i.test(x));    // hay apps que mandan el GPX como texto
+        if (gpx) archivos.push(new File([gpx.slice(Math.max(0, gpx.search(/<\?xml|<gpx[\s>]/i)))], 'Ruta compartida.gpx'));
+        else { titulo = String(d.title || ''); texto = String(d.text || ''); for (const x of todo) enlace = enlace || Enlaces.buscarURL(x); }
+      } else archivos.push(new File([await r.blob()], decodeURIComponent(partes.pop())));
+    } catch (e) { }
     await c.delete(req);
   }
-  await importarArchivos(archivos);
+  if (enlace) {
+    // Con un enlace, lo que no sea un GPX (una foto de la ruta, por ejemplo) no importa
+    const buenos = [];
+    for (const f of archivos) { try { comprobarArchivo(f); Geo.leerGPX(await f.text(), f.name); buenos.push(f); } catch (e) { } }
+    if (buenos.length) return importarArchivos(buenos, enlace);
+    if (!archivos.length || Enlaces.numWikiloc(enlace)) return Enlaces.guardar(enlace, titulo, texto);
+  }
+  if (!archivos.length && !avisos.length) avisos.push('Lo que has compartido no tiene ningún enlace ni ningún GPX.');
+  await importarArchivos(archivos, null, avisos);
 }
 
 $('#ejemplo').addEventListener('click', async () => {
@@ -1018,12 +1097,15 @@ $('#val-estrellas').addEventListener('click', (e) => {
   const n = +b.dataset.n;
   pintarEstrellas(+$('#val-estrellas').dataset.n === n ? 0 : n);
 });
-function valorar({ titulo, resumen, nombre, estrellas = 0, comentario = '', descartar = false }) {
+function valorar({ titulo, resumen, nombre, estrellas = 0, comentario = '', descartar = false, fecha = null }) {
   const dlg = $('#dlg-valorar');
   $('#val-titulo').textContent = titulo;
   $('#val-resumen').textContent = resumen || ''; $('#val-resumen').hidden = !resumen;
   $('#val-nombre-fila').hidden = nombre == null; $('#val-nombre').value = nombre || '';
   $('#val-comentario').value = comentario || '';
+  const aISO = (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const inF = $('#val-fecha');
+  $('#val-fecha-fila').hidden = fecha == null; inF.max = aISO(Date.now()); inF.min = '1950-01-01'; inF.value = fecha == null ? '' : aISO(fecha);
   pintarEstrellas(estrellas);
   $('#val-descartar').hidden = !descartar;
   abrirDialogo(dlg);
@@ -1035,7 +1117,13 @@ function valorar({ titulo, resumen, nombre, estrellas = 0, comentario = '', desc
       if (history.state && history.state.d === dlg.id) addEventListener('popstate', listo, { once: true }); else listo();
     };
     $('#val-guardar').onclick = () => {
-      res = { estrellas: +$('#val-estrellas').dataset.n || 0, comentario: $('#val-comentario').value.trim(), nombre: $('#val-nombre').value.trim() };
+      let dia = null;
+      if (fecha != null) {
+        if (!inF.value || !inF.checkValidity()) return toast('Pon una fecha que no sea futura');
+        const [a, m, d] = inF.value.split('-').map(Number);
+        dia = new Date(a, m - 1, d, 12).getTime();     // a mediodía, para que no cambie de día
+      }
+      res = { fecha: dia, estrellas: +$('#val-estrellas').dataset.n || 0, comentario: $('#val-comentario').value.trim(), nombre: $('#val-nombre').value.trim() };
       cerrarDialogo(dlg);
     };
     $('#val-descartar').onclick = () => { res = 'descartar'; cerrarDialogo(dlg); };
@@ -1083,7 +1171,12 @@ $('#archivo-salida').addEventListener('change', async (e) => {
 });
 
 // ================= Menú de la ruta =================
-$('#menu-ruta').addEventListener('click', () => abrirDialogo($('#dlg-menu')));
+$('#menu-ruta').addEventListener('click', () => {
+  const web = $('#dlg-menu [data-accion="web"]');
+  web.hidden = !Enlaces.limpiarURL(ruta.enlace);
+  if (!web.hidden) web.querySelector('span').textContent = 'Abrir en ' + Enlaces.sitio(ruta.enlace);
+  abrirDialogo($('#dlg-menu'));
+});
 $('#dlg-menu').addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
@@ -1093,6 +1186,8 @@ $('#dlg-menu').addEventListener('click', async (e) => {
   else if (acc === 'offline') abrirOffline();
   else if (acc === 'info') mostrarInfo();
   else if (acc === 'recorrido') $('#archivo-salida').click();
+  else if (acc === 'hecha') Enlaces.marcarHecha(ruta);
+  else if (acc === 'web') window.open(Enlaces.limpiarURL(ruta.enlace), '_blank', 'noopener,noreferrer');
   else if (acc === 'invertir') invertirRuta();
   else if (acc === 'renombrar') {
     const n = await preguntar({ titulo: 'Cambiar el nombre', valor: ruta.nombre, si: 'Guardar' });
@@ -1127,7 +1222,7 @@ async function pintarSalidasInfo() {
   const grab = new Set(((datos && datos.grabaciones) || []).map(g => g.id));
   $('#info-salidas').innerHTML = sal.length ? '<strong>Tus salidas</strong>' + sal.map(([x, i]) => `
     <div class="salida-fila">
-      <div>${x.estrellas ? txtEstrellas(x.estrellas) + ' ' : ''}${x.esLaRuta ? 'Grabada' : 'Hecha'} el ${fmtFecha(x.fecha)}${x.duracion ? ' en ' + fmtCorta(x.duracion) : ''} · ${fmtKm(x.distancia)} andados${x.origen === 'gpx' ? ' · desde GPX' : ''}</div>
+      <div>${x.estrellas ? txtEstrellas(x.estrellas) + ' ' : ''}${x.esLaRuta ? 'Grabada' : 'Hecha'} el ${fmtFecha(x.fecha)}${x.duracion ? ' en ' + fmtCorta(x.duracion) : ''} ${x.origen === 'manual' ? ' · marcada a mano' : ` · ${fmtKm(x.distancia)} andados`}${x.origen === 'gpx' ? ' · desde GPX' : ''}</div>
       ${x.comentario && !x.esLaRuta ? `<div class="salida-com">${esc(x.comentario)}</div>` : ''}
       <div class="salida-botones"><button class="mini" data-valorar="${i}">${ico('star')}${x.estrellas || x.comentario ? 'Valoración' : 'Valorar'}</button>
       ${grab.has(x.id) ? `<button class="mini" data-ver="${x.id}">${ico('eye')}Ver recorrido</button>` : ''}
@@ -1140,7 +1235,7 @@ $('#info-salidas').addEventListener('click', async (e) => {
     await guardarDescripcion();
     const x = ruta.salidas[+bb.dataset.borrar];
     await cerrarDialogo($('#dlg-info'));
-    if (await preguntar({ titulo: 'Borrar la salida', texto: `Se borrará la salida del ${fmtFecha(x.fecha)} (${fmtKm(x.distancia)}) con su recorrido y su valoración. No se puede deshacer.`, si: 'Borrar', peligro: true })) {
+    if (await preguntar({ titulo: 'Borrar la salida', texto: `Se borrará la salida del ${fmtFecha(x.fecha)}${x.origen === 'manual' ? '' : ` (${fmtKm(x.distancia)})`} con su recorrido y su valoración. No se puede deshacer.`, si: 'Borrar', peligro: true })) {
       const datos = await DB.track(ruta.id);
       const g = (datos.grabaciones || []).find(y => y.id === x.id);
       if (g && verGrab === g.puntos) verGrab = null;
@@ -1383,21 +1478,28 @@ async function versionApp() {
   const k = (await caches.keys()).find(n => /^rutas-v\d+$/.test(n));
   return k ? k.replace('rutas-', '') : '';
 }
+let importando = 'caches' in window;      // hasta comprobar si han compartido algo
 if ('serviceWorker' in navigator) {
   const habiaControlador = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(reg => reg.update().catch(() => { })).catch(() => { });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (habiaControlador && !offline.descargando) location.reload();
+    if (!habiaControlador) return;
+    // no se recarga a mitad de una descarga, de una importación o con un diálogo abierto
+    const intentar = () => { if (offline.descargando || importando || document.querySelector('dialog[open]')) setTimeout(intentar, 1000); else location.reload(); };
+    intentar();
   });
 }
 
 // ================= Arranque =================
 Copia.iniciar();
+Enlaces.iniciar();
 aplicarTema();
 (async () => {
   await pintarLista();
   $('#version').textContent = await versionApp();
-  await importarCompartidos();
+  const recibido = /[?&]compartido=1/.test(location.search);
+  if (location.search) history.replaceState(history.state, '', './');
+  try { await importarCompartidos(recibido); } finally { importando = false; }
   // por si el service worker aún no había guardado la caché la primera vez
   setTimeout(async () => { $('#version').textContent = await versionApp(); }, 1500);
 })();

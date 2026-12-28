@@ -77,7 +77,10 @@ const Geo = (() => {
     let nombre = texto(trks[0], 'name') || texto(hijos(raiz, 'metadata')[0], 'name');
     if (!nombre) nombre = (nombreArchivo || 'Ruta').replace(/\.gpx$/i, '');
     const desc = limpiarHTML(texto(trks[0], 'desc') || texto(hijos(raiz, 'metadata')[0], 'desc'));
-    return { nombre, desc, puntos: pts, waypoints: wpts };
+    // Quién lo ha creado y sus direcciones (para reconocer de qué enlace es)
+    const enlaces = [raiz, hijos(raiz, 'metadata')[0]].concat(trks).filter(Boolean)
+      .flatMap(el => hijos(el, 'link').map(l => l.getAttribute('href')).concat(texto(el, 'url'))).filter(Boolean).slice(0, 20);
+    return { nombre, desc, puntos: pts, waypoints: wpts, creador: (raiz.getAttribute('creator') || '').slice(0, 200), enlaces, archivo: nombreArchivo || '' };
   }
 
   function limpiarHTML(s) {

@@ -1,0 +1,215 @@
+// enlaces.js — Rutas pendientes que aún son solo un enlace (de Wikiloc u otra web), unir su GPX y marcar como hecha.
+// Un enlace se guarda en el almacén «rutas» con «enlace» y sin «resumen» (no tiene track). La app no lee la web enlazada.
+'use strict';
+
+const Enlaces = (() => {
+  const MAX_URL = 2000;
+  const esPendiente = (r) => !r.resumen;       // solo enlace, sin GPX
+
+  // ---------- Direcciones ----------
+  function limpiarURL(s) {
+    if (typeof s !== 'string' || s.length > MAX_URL) return null;
+    try {
+      const u = new URL(s.trim());
+      if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) return null;
+      u.username = u.password = '';
+      return u.href;
+    } catch (e) { return null; }
+  }
+  // Primer enlace que haya en un texto
+  function buscarURL(t) {
+    const m = String(t || '').slice(0, 20000).match(/https?:\/\/[^\s<>"«»]+/i);
+    return m ? limpiarURL(m[0].replace(/[.,;:!?)\]}'’”]+$/, '')) : null;
+  }
+  // Número de la ruta de Wikiloc: no cambia con el idioma de la web
+  function numWikiloc(url) {
+    try {
+      const u = new URL(url), h = u.hostname.toLowerCase();
+      if (h === 'loc.wiki') return (u.pathname.match(/^\/t\/(\d+)/) || [])[1] || null;
+      if (h !== 'wikiloc.com' && !h.endsWith('.wikiloc.com')) return null;
+      if (/\/view\.do$/.test(u.pathname)) return (u.searchParams.get('id') || '').match(/^\d+$/) ? u.searchParams.get('id') : null;
+      return (u.pathname.match(/-(\d{3,})\/?$/) || [])[1] || null;
+    } catch (e) { return null; }
+  }
+  function clave(url) {
+    const n = numWikiloc(url);
+    if (n) return 'w' + n;
+    try { const u = new URL(url); return u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search.replace(/[?&]utm_[^&]*/g, ''); } catch (e) { return ''; }
+  }
+  const sitio = (url) => { try { return /(^|\.)(wikiloc\.com|loc\.wiki)$/.test(new URL(url).hostname) ? 'Wikiloc' : new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return 'la web'; } };
+
+  // ---------- Nombre ----------
+  function nombreDe(url, titulo, texto) {
+    const limpio = (t) => String(t || '').replace(/https?:\/\/\S+/gi, ' ').replace(/^\s*wikiloc\s*[|:–-]\s*/i, '').replace(/\s*[|–-]\s*wikiloc.*$/i, '').replace(/\s+/g, ' ').trim().replace(/[\s:–-]+$/, '');
+    const generico = (t) => t.length < 3 || /wikiloc|echa un vistazo|mira (esta|la|mi)|check out|take a look|te comparto|he encontrado/i.test(t);
+    for (const t of [titulo, texto]) {
+      const comillas = String(t || '').match(/[«“"]([^»”"]{3,150})[»”"]/);
+      for (const c of [comillas && comillas[1], t]) { const n = limpio(c); if (n && n.length <= 150 && !generico(n)) return n; }
+    }
+    let n = '';
+    try { n = decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || ''); } catch (e) { }
+    n = n.replace(/\.\w{2,5}$/, '').replace(/-?\d{5,}$/, '').replace(/[-_+]+/g, ' ').trim().slice(0, 150);
+    if (n.length > 2 && /[a-z]/i.test(n)) return n[0].toUpperCase() + n.slice(1);
+    const w = numWikiloc(url);
+    return w ? 'Ruta de Wikiloc ' + w : 'Ruta de ' + sitio(url);
+  }
+  const VACIAS = new Set('de la el los las del por para con una uno ruta track gpx wikiloc senderismo circular desde hasta www com'.split(' '));
+  const palabras = (s) => new Set(String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter(p => p.length > 2 && !VACIAS.has(p)));
+  function parecido(entrada, g) {
+    const a = palabras(entrada.nombre);
+    let comunes = 0;
+    const b = palabras(g.nombre + ' ' + (g.archivo || ''));
+    for (const p of a) if (b.has(p)) comunes++;
+    return a.size && b.size ? comunes / Math.min(a.size, b.size) : 0;
+  }
+
+  // ---------- Guardar un enlace ----------
+  async function guardar(url, titulo, texto) {
+    const k = clave(url);
+    const ya = (await DB.rutas()).find(r => r.enlace && clave(r.enlace) === k);
+    if (ya) {
+      toast('Ya la tenías guardada');
+      return esPendiente(ya) ? abrir(ya.id) : abrirRuta(ya.id);
+    }
+    const id = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    await DB.guardarRuta({ id, nombre: nombreDe(url, titulo, texto), desc: '', enlace: url, importada: Date.now(), offline: null, salidas: [] });
+    if (aj.filtro === 'hechas') { aj.filtro = 'pendientes'; guardarAjustes(); }
+    await pintarLista();
+    toast('Enlace guardado en Pendientes');
+    abrir(id);
+  }
+  async function pedir() {
+    const t = await preguntar({ titulo: 'Añadir un enlace', texto: 'Pega la dirección de la ruta, por ejemplo de Wikiloc. Se queda en Pendientes hasta que importes su GPX.', valor: '', si: 'Añadir' });
+    if (t == null) return;
+    const url = buscarURL(t) || limpiarURL('https://' + t);
+    if (!url) return preguntar({ titulo: 'No es un enlace', texto: 'La dirección tiene que empezar por https://', si: 'Vale', soloAviso: true });
+    return guardar(url, '', t);
+  }
+
+  // ---------- Ficha del enlace ----------
+  let actual = null;
+  async function abrir(id) {
+    actual = await DB.ruta(id);
+    if (!actual) return;
+    const s = sitio(actual.enlace);
+    $('#enl-nombre').value = actual.nombre; $('#enl-nota').value = actual.desc || '';
+    $('#enl-web').href = limpiarURL(actual.enlace) || '#';
+    $('#enl-web span').textContent = 'Abrir en ' + s;
+    pintarHechas();
+    if (!$('#dlg-enlace').open) abrirDialogo($('#dlg-enlace'));
+  }
+  function pintarHechas() {
+    const sal = actual.salidas || [];
+    $('#enl-hechas').innerHTML = sal.map((x, i) => `<div class="salida-fila">
+      <div>${x.estrellas ? txtEstrellas(x.estrellas) + ' ' : ''}Hecha el ${fmtFecha(x.fecha)}</div>
+      ${x.comentario ? `<div class="salida-com">${esc(x.comentario)}</div>` : ''}
+      <div class="salida-botones"><button class="mini mini-peligro" data-quitar="${i}">${ico('trash')}Quitar</button></div></div>`).join('');
+    $('#enl-hecha span').textContent = sal.length ? 'Otra vez hecha' : 'Marcar como hecha';
+  }
+  async function guardarFicha() {
+    if (!actual) return;
+    const nombre = $('#enl-nombre').value.trim().slice(0, 500) || actual.nombre, desc = $('#enl-nota').value.trim().slice(0, 100000);
+    if (nombre === actual.nombre && desc === (actual.desc || '')) return;
+    actual.nombre = nombre; actual.desc = desc;
+    await DB.guardarRuta(actual);
+  }
+
+  // ---------- Unir un GPX a su enlace ----------
+  async function unir(id, g) {
+    const m = await DB.ruta(id);
+    if (!m) return null;
+    const t = Geo.preparar(g.puntos);
+    const meta = Object.assign({}, m, { resumen: Geo.resumen(t), mini: hacerMini(t), nWpts: g.waypoints.length, desc: [m.desc, g.desc].filter(Boolean).join('\n\n') });
+    const track = { id, puntos: g.puntos, waypoints: g.waypoints };
+    anotarGrabada(meta, track, g);
+    await DB.guardarRuta(meta, track);
+    return meta;
+  }
+  // ¿Qué enlace pendiente trae ya este GPX? Por el número de la ruta, sin preguntar
+  async function delGPX(g, enlace) {
+    const ks = [enlace].concat(g.enlaces || []).filter(u => u && numWikiloc(u)).map(clave);
+    return ks.length ? (await DB.rutas()).find(r => esPendiente(r) && r.enlace && ks.includes(clave(r.enlace))) || null : null;
+  }
+  // Si puede ser de un enlace pendiente, pregunta de cuál. Devuelve el id o null (ruta nueva)
+  async function elegir(g) {
+    const l = (await DB.rutas()).filter(esPendiente).map(r => ({ r, p: parecido(r, g) })).sort((a, b) => b.p - a.p || b.r.importada - a.r.importada);
+    if (!l.length || !(/wikiloc/i.test(g.creador || '') || l[0].p >= 0.5)) return null;
+    const dlg = $('#dlg-elegir');
+    $('#ele-texto').textContent = `Has importado «${g.nombre}». Si es una de tus rutas pendientes, elígela: conserva su nombre, su nota y su enlace.`;
+    $('#ele-lista').innerHTML = l.map(({ r }) => `<button data-id="${esc(r.id)}">${ico('link-simple')}<span>${esc(r.nombre)}</span></button>`).join('');
+    abrirDialogo(dlg);
+    return new Promise(ok => {
+      let res = null;
+      const fin = () => {
+        dlg.removeEventListener('close', fin); $('#ele-lista').onclick = $('#ele-nueva').onclick = null;
+        const listo = () => setTimeout(() => ok(res), 0);
+        if (history.state && history.state.d === dlg.id) addEventListener('popstate', listo, { once: true }); else listo();
+      };
+      $('#ele-lista').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) { res = b.dataset.id; cerrarDialogo(dlg); } };
+      $('#ele-nueva').onclick = () => cerrarDialogo(dlg);
+      dlg.addEventListener('close', fin);
+    });
+  }
+
+  // ---------- Marcar como hecha (sin grabarla) ----------
+  async function marcarHecha(meta) {
+    const v = await valorar({ titulo: 'Marcar como hecha', resumen: '', fecha: Date.now() });
+    if (!v || v === 'descartar') return false;
+    // se relee por si ha cambiado mientras tanto
+    const m = await DB.ruta(meta.id);
+    m.salidas = (m.salidas || []).concat({ id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), fecha: v.fecha, duracion: 0, enMov: 0,
+      distancia: m.resumen ? m.resumen.distancia : 0, estrellas: v.estrellas, comentario: v.comentario, origen: 'manual' }).sort((a, b) => a.fecha - b.fecha);
+    await DB.guardarRuta(m);
+    meta.salidas = m.salidas;
+    toast('Marcada como hecha');
+    return true;
+  }
+
+  function iniciar() {
+    const dlg = $('#dlg-enlace');
+    dlg.addEventListener('close', async () => { await guardarFicha(); if (pantallaActual === 'inicio') pintarLista(); });
+    $('#enl-cerrar').addEventListener('click', () => cerrarDialogo(dlg));
+    $('#enl-gpx').addEventListener('click', () => $('#archivo-enlace').click());
+    $('#archivo-enlace').addEventListener('change', async (e) => {
+      const f = (e.target.files || [])[0];
+      e.target.value = '';
+      if (!f || !actual) return;
+      const id = actual.id;
+      await guardarFicha();
+      await cerrarDialogo(dlg);
+      let g;
+      try { comprobarArchivo(f); g = Geo.leerGPX(await f.text(), f.name); }
+      catch (err) { return preguntar({ titulo: 'No se pudo leer el GPX', texto: f.name + ': ' + err.message, si: 'Vale', soloAviso: true }); }
+      const m = await unir(id, g);
+      await pintarLista();
+      if (m) { toast('GPX unido a «' + m.nombre + '»'); abrirRuta(id); }
+    });
+    $('#enl-hecha').addEventListener('click', async () => {
+      await guardarFicha();
+      await cerrarDialogo(dlg);
+      await marcarHecha(actual);
+      await pintarLista();
+    });
+    $('#enl-hechas').addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-quitar]');
+      if (!b) return;
+      const x = actual.salidas[+b.dataset.quitar];
+      await guardarFicha();
+      await cerrarDialogo(dlg);
+      if (await preguntar({ titulo: 'Quitar esta salida', texto: `Se borrará la salida del ${fmtFecha(x.fecha)} con su valoración. No se puede deshacer.`, si: 'Quitar', peligro: true })) {
+        actual.salidas = actual.salidas.filter(y => y !== x);
+        await DB.guardarRuta(actual);
+      }
+      abrir(actual.id);
+    });
+    $('#enl-borrar').addEventListener('click', async () => {
+      await cerrarDialogo(dlg);
+      if (!await preguntar({ titulo: 'Borrar el enlace', texto: `Se borrará «${actual.nombre}» de tus rutas. No se puede deshacer.`, si: 'Borrar', peligro: true })) return;
+      await DB.borrarRuta(actual.id);
+      actual = null;
+      await pintarLista(); toast('Enlace borrado');
+    });
+    $('#anadir-enlace').addEventListener('click', pedir);
+  }
+  return { iniciar, esPendiente, limpiarURL, buscarURL, numWikiloc, clave, sitio, nombreDe, guardar, abrir, unir, delGPX, elegir, marcarHecha };
+})();
