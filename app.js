@@ -24,10 +24,11 @@ function toast(txt, ms = 2600) {
 }
 
 // ================= Ajustes =================
-const AJ_DEF = { tema: 'auto', color: '#e6331a', grosor: '5', gpsAuto: true, pantalla: true, giro: true, fuera: '50', zmax: '16', margen: '500', filtro: 'todas' };
+const AJ_DEF = { tema: 'auto', color: '#e6331a', grosor: '5', gpsAuto: true, pantalla: true, giro: true, fuera: '50', zmax: '16', margen: '500', filtro: 'todas', apartado: 'mias' };
 let aj = Object.assign({}, AJ_DEF);
 try { Object.assign(aj, JSON.parse(localStorage.getItem('rutas-ajustes') || '{}')); } catch (e) { }
 if (!['todas', 'pendientes', 'hechas'].includes(aj.filtro)) aj.filtro = 'todas';
+if (!['mias', 'compartidas'].includes(aj.apartado)) aj.apartado = 'mias';
 const guardarAjustes = () => localStorage.setItem('rutas-ajustes', JSON.stringify(aj));
 
 function aplicarTema() {
@@ -110,6 +111,12 @@ function preguntar({ titulo, texto, valor, si = 'Aceptar', no = 'Cancelar', peli
 }
 
 // ================= Lista de rutas =================
+// Deja el inicio en un apartado. Con «r», quita el filtro si no dejaría verla
+function irA(apartado, r) {
+  aj.apartado = apartado;
+  if (r && aj.filtro !== 'todas' && (aj.filtro === 'hechas') !== ((r.salidas || []).length > 0)) aj.filtro = 'todas';
+  guardarAjustes();
+}
 async function pintarLista() {
   const turno = pintarLista._n = (pintarLista._n || 0) + 1;
   const rutas = (await DB.rutas()).sort((a, b) => b.importada - a.importada);
@@ -117,19 +124,30 @@ async function pintarLista() {
   const ul = $('#lista');
   ul.innerHTML = '';
   $('#vacio').hidden = rutas.length > 0;
-  // Hecha = con alguna salida; pendiente = sin ninguna, tenga GPX o sea solo un enlace
+  // Compartidas: solo el enlace y sin hacer. Todo lo demás (con GPX, grabado o ya hecho) está en Mis rutas
   const hecha = (r) => (r.salidas || []).length > 0;
-  const grupos = { todas: rutas, pendientes: rutas.filter(r => !hecha(r)), hechas: rutas.filter(hecha) };
-  const visibles = grupos[aj.filtro];
-  $('#filtro').hidden = !rutas.length;
+  const compartidas = rutas.filter(r => Enlaces.esPendiente(r) && !hecha(r));
+  const mias = rutas.filter(r => !compartidas.includes(r));
+  const enMias = aj.apartado === 'mias';
+  $('#apartados').hidden = !rutas.length;
+  $('#apartados').querySelectorAll('[data-a]').forEach(b => {
+    const on = b.dataset.a === aj.apartado;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    b.querySelector('span').textContent = fmtNum((b.dataset.a === 'mias' ? mias : compartidas).length);
+  });
+  const grupos = { todas: mias, pendientes: mias.filter(r => !hecha(r)), hechas: mias.filter(hecha) };
+  const visibles = enMias ? grupos[aj.filtro] : compartidas;
+  $('#filtro').hidden = !enMias || !mias.length;
   $('#filtro').querySelectorAll('[data-v]').forEach(b => {
     const on = b.dataset.v === aj.filtro;
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
     b.querySelector('span').textContent = fmtNum(grupos[b.dataset.v].length);
   });
-  $('#anadir-enlace').hidden = !!rutas.length && aj.filtro === 'hechas';
+  $('#anadir-enlace').hidden = !!rutas.length && enMias;
   $('#sin-filtro').hidden = !rutas.length || visibles.length > 0;
-  $('#sin-filtro').textContent = aj.filtro === 'hechas' ? 'Todavía no has hecho ninguna.' : 'No te queda ninguna pendiente.';
+  $('#sin-filtro').textContent = !enMias ? 'No tienes rutas compartidas por hacer. Comparte una desde Wikiloc y elige «Rutas».'
+    : !mias.length ? 'Todavía no has cargado ninguna ruta. Importa su GPX con el botón de abajo.'
+    : aj.filtro === 'hechas' ? 'Todavía no has hecho ninguna.' : 'No te queda ninguna pendiente.';
   Copia.pintarAviso();
   const enc = $('#en-curso');
   const rc = salida && !salida.libre && rutas.find(x => x.id === salida.rutaId);
@@ -180,6 +198,10 @@ async function pintarLista() {
   }
 }
 
+$('#apartados').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-a]');
+  if (b) { irA(b.dataset.a); pintarLista(); }
+});
 $('#filtro').addEventListener('click', (e) => {
   const b = e.target.closest('[data-v]');
   if (b) { aj.filtro = b.dataset.v; guardarAjustes(); pintarLista(); }
@@ -240,6 +262,7 @@ async function guardarGPX(g, enlace) {
   const track = { id, puntos: g.puntos, waypoints: g.waypoints };
   anotarGrabada(meta, track, g);
   await DB.guardarRuta(meta, track);
+  irA('mias', meta);
   return meta;
 }
 
@@ -1069,6 +1092,7 @@ async function terminarSalida() {
       importada: Date.now(), offline: null, origen: 'grabada', umbral: UMBRAL_GPS, salidas: [reg] };
     datos.id = id;
     await DB.guardarRuta(meta, datos);
+    irA('mias', meta);
     libre = false;
     await abrirRuta(id);
     toast('Ruta guardada en tu lista');
@@ -1222,10 +1246,10 @@ function mostrarInfo() {
 }
 function pintarImagenInfo() {
   $('#info-ver').hidden = !Imagenes.tiene(ruta);
-  Imagenes.pintar($('#info-img'), ruta.captura);
+  Imagenes.pintarEncuadrada($('#info-img'), ruta);
 }
 $('#info-ver').addEventListener('click', () => Imagenes.ver(ruta, (p) => {
-  if (p.captura) Object.assign(ruta, p); else { delete ruta.captura; delete ruta.capMini; }
+  if (p.captura) Object.assign(ruta, p); else { delete ruta.captura; delete ruta.capMini; delete ruta.capEnc; }
   pintarImagenInfo();
 }));
 async function pintarSalidasInfo() {

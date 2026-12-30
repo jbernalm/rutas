@@ -1,4 +1,4 @@
-// enlaces.js — Rutas pendientes que aún son solo un enlace (de Wikiloc u otra web), unir su GPX y marcar como hecha.
+// enlaces.js — Rutas compartidas: las que aún son solo un enlace (de Wikiloc u otra web), unir su GPX y marcar como hecha.
 // Un enlace se guarda en el almacén «rutas» con «enlace» y sin «resumen» (no tiene track). La app no lee la web enlazada.
 'use strict';
 
@@ -82,13 +82,13 @@ const Enlaces = (() => {
     let foto = {};
     if (imagen) { try { foto = await Imagenes.preparar(imagen); } catch (err) { } }
     await DB.guardarRuta(Object.assign({ id, nombre, desc: notaDe(nombre, texto), enlace: url, importada: Date.now(), offline: null, salidas: [] }, foto));
-    if (aj.filtro === 'hechas') { aj.filtro = 'pendientes'; guardarAjustes(); }
+    irA('compartidas');
     await pintarLista();
-    toast('Enlace guardado en Pendientes');
+    toast('Guardada en Compartidas');
     abrir(id);
   }
   async function pedir() {
-    const t = await preguntar({ titulo: 'Añadir un enlace', texto: 'Pega la dirección de la ruta, por ejemplo de Wikiloc. Se queda en Pendientes hasta que importes su GPX.', valor: '', si: 'Añadir' });
+    const t = await preguntar({ titulo: 'Añadir un enlace', texto: 'Pega la dirección de la ruta, por ejemplo de Wikiloc. Se queda en Compartidas hasta que importes su GPX o la marques como hecha.', valor: '', si: 'Añadir' });
     if (t == null) return;
     const url = buscarURL(t) || limpiarURL('https://' + t);
     if (!url) return preguntar({ titulo: 'No es un enlace', texto: 'La dirección tiene que empezar por https://', si: 'Vale', soloAviso: true });
@@ -98,7 +98,7 @@ const Enlaces = (() => {
   // ---------- Captura compartida desde otra app ----------
   async function recibirCaptura(archivo) {
     const l = (await DB.rutas()).filter(esPendiente).sort((a, b) => b.importada - a.importada);
-    if (!l.length) return preguntar({ titulo: 'No se ha guardado nada', texto: 'Las imágenes se añaden a un enlace pendiente y no tienes ninguno. Comparte primero la ruta y después la captura.', si: 'Vale', soloAviso: true });
+    if (!l.length) return preguntar({ titulo: 'No se ha guardado nada', texto: 'Las imágenes se añaden a una ruta compartida y no tienes ninguna. Comparte primero la ruta y después la captura.', si: 'Vale', soloAviso: true });
     let p;
     try { p = await Imagenes.preparar(archivo); }
     catch (err) { return preguntar({ titulo: 'No se ha guardado nada', texto: `«${archivo.name}»: ${err.message}.`, si: 'Vale', soloAviso: true }); }
@@ -110,8 +110,8 @@ const Enlaces = (() => {
     if (!m) return;
     await DB.guardarRuta(Object.assign(m, p));
     await pintarLista();
-    toast('Imagen guardada');
-    abrir(id);
+    await abrir(id);
+    Imagenes.ajustar(id, alCambiarImagen);
   }
 
   // ---------- Ficha del enlace ----------
@@ -129,14 +129,14 @@ const Enlaces = (() => {
   }
   function pintarImagen() {
     const hay = Imagenes.tiene(actual);
-    $('#enl-ver').hidden = !hay; $('#enl-imagen').hidden = hay;
-    Imagenes.pintar($('#enl-img'), hay ? actual.captura : null);
+    $('#enl-ver').hidden = $('#enl-ajustar').hidden = !hay;
+    $('#enl-imagen').hidden = $('#enl-pegar-img').hidden = hay;
+    Imagenes.pintarEncuadrada($('#enl-img'), actual);
   }
   // La imagen se guarda aparte: aquí solo se actualiza la ficha, sin tocar lo que se esté escribiendo
   function alCambiarImagen(p) {
     if (!actual) return;
-    actual.captura = p.captura; actual.capMini = p.capMini;
-    if (!p.captura) { delete actual.captura; delete actual.capMini; }
+    if (p.captura) Object.assign(actual, p); else { delete actual.captura; delete actual.capMini; delete actual.capEnc; }
     pintarImagen();
   }
   async function pegarNota() {
@@ -174,6 +174,7 @@ const Enlaces = (() => {
     const track = { id, puntos: g.puntos, waypoints: g.waypoints };
     anotarGrabada(meta, track, g);
     await DB.guardarRuta(meta, track);
+    irA('mias', meta);
     return meta;
   }
   // ¿Qué enlace pendiente trae ya este GPX? Por el número de la ruta, sin preguntar
@@ -185,8 +186,8 @@ const Enlaces = (() => {
   async function elegir(g) {
     const l = (await DB.rutas()).filter(esPendiente).map(r => ({ r, p: parecido(r, g) })).sort((a, b) => b.p - a.p || b.r.importada - a.r.importada);
     if (!l.length || !(/wikiloc/i.test(g.creador || '') || l[0].p >= 0.5)) return null;
-    return elegirDe(l.map(x => x.r), { titulo: '¿De qué ruta pendiente es?', no: 'Es otra ruta',
-      texto: `Has importado «${g.nombre}». Si es una de tus rutas pendientes, elígela: conserva su nombre, su nota y su enlace.` });
+    return elegirDe(l.map(x => x.r), { titulo: '¿De qué ruta compartida es?', no: 'Es otra ruta',
+      texto: `Has importado «${g.nombre}». Si es una de tus rutas compartidas, elígela: conserva su nombre, su nota y su enlace.` });
   }
   function elegirDe(l, { titulo, texto, no }) {
     const dlg = $('#dlg-elegir');
@@ -218,7 +219,8 @@ const Enlaces = (() => {
       distancia: m.resumen ? m.resumen.distancia : 0, estrellas: v.estrellas, comentario: v.comentario, origen: 'manual' }).sort((a, b) => a.fecha - b.fecha);
     await DB.guardarRuta(m);
     meta.salidas = m.salidas;
-    toast('Marcada como hecha');
+    if (esPendiente(m)) irA('mias', m);
+    toast(esPendiente(m) ? 'Hecha: ya está en «Mis rutas»' : 'Marcada como hecha');
     return true;
   }
 
@@ -227,6 +229,13 @@ const Enlaces = (() => {
     dlg.addEventListener('close', async () => { Imagenes.pintar($('#enl-img'), null); await guardarFicha(); if (pantallaActual === 'inicio') pintarLista(); });
     $('#enl-ver').addEventListener('click', () => Imagenes.ver(actual, alCambiarImagen));
     $('#enl-imagen').addEventListener('click', () => Imagenes.elegir(actual.id, alCambiarImagen));
+    $('#enl-pegar-img').addEventListener('click', () => Imagenes.pegar(actual.id, alCambiarImagen));
+    $('#enl-ajustar').addEventListener('click', () => Imagenes.ajustar(actual.id, alCambiarImagen));
+    // pegar una imagen con el menú o el teclado del móvil, en cualquier parte de la ficha
+    dlg.addEventListener('paste', (ev) => {
+      const f = [...((ev.clipboardData || {}).files || [])].find(x => x.type.startsWith('image/'));
+      if (f && actual) { ev.preventDefault(); Imagenes.poner(actual.id, f, alCambiarImagen); }
+    });
     $('#enl-pegar').addEventListener('click', pegarNota);
     $('#enl-cerrar').addEventListener('click', () => cerrarDialogo(dlg));
     $('#enl-gpx').addEventListener('click', () => $('#archivo-enlace').click());
@@ -259,6 +268,7 @@ const Enlaces = (() => {
       if (await preguntar({ titulo: 'Quitar esta salida', texto: `Se borrará la salida del ${fmtFecha(x.fecha)} con su valoración. No se puede deshacer.`, si: 'Quitar', peligro: true })) {
         actual.salidas = actual.salidas.filter(y => y !== x);
         await DB.guardarRuta(actual);
+        if (!actual.salidas.length) irA('compartidas');
       }
       abrir(actual.id);
     });

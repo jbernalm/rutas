@@ -22,7 +22,7 @@ const Copia = (() => {
 
   // Resumen corto de lo que hay, para saber si ha cambiado algo desde la última copia
   function marcaDe(rutas) {
-    const t = JSON.stringify(rutas.map(r => [r.id, r.nombre, r.desc || '', r.enlace || '', r.nota || '', r.salidas || []].concat(r.captura ? [r.captura.size] : [])).sort((a, b) => a[0] < b[0] ? -1 : 1));
+    const t = JSON.stringify(rutas.map(r => [r.id, r.nombre, r.desc || '', r.enlace || '', r.nota || '', r.salidas || []].concat(r.captura ? [r.captura.size] : [], r.capEnc ? [r.capEnc] : [])).sort((a, b) => a[0] < b[0] ? -1 : 1));
     let h1 = 5381, h2 = 52711;
     for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h1 = (h1 * 33 ^ c) >>> 0; h2 = (h2 * 31 + c) >>> 0; }
     return h1.toString(36) + h2.toString(36);
@@ -131,7 +131,7 @@ const Copia = (() => {
       let l = null;
       try { l = limpiarRuta(m, m && tracks.get(m.id)); } catch (e) { }
       if (!l) { res.malas++; continue; }
-      const foto = m.captura ? await Imagenes.deBase64(m.captura) : null;
+      const foto = m.captura ? await Imagenes.deBase64(m.captura, m.capEnc) : null;
       if (foto) Object.assign(l.meta, foto);
       const k = l.meta.enlace && Enlaces.clave(l.meta.enlace);
       let id = aqui.has(l.meta.id) ? l.meta.id : l.track && porHuella.get(huella(l.track.puntos));

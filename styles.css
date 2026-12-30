@@ -295,10 +295,24 @@ a.boton { text-decoration: none; }
 
 /* Imágenes de las rutas */
 .mini-captura { width: 64px; height: 64px; flex: none; border-radius: 8px; border: 1px solid var(--c-borde); object-fit: cover; }
-.ver-captura { display: block; width: 100%; height: 160px; margin: 0 0 12px; padding: 0; border: 1px solid var(--c-borde); border-radius: var(--radio); background: var(--c-superficie); overflow: hidden; }
-.ver-captura img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; }
+.ver-captura, .marco { position: relative; display: block; width: 100%; aspect-ratio: 2.1; margin: 0 0 12px; padding: 0; border: 1px solid var(--c-borde); border-radius: var(--radio); background: var(--c-superficie); overflow: hidden; }
+.ver-captura img, .marco img { position: absolute; max-width: none; user-select: none; -webkit-user-select: none; pointer-events: none; }
+.marco { touch-action: none; cursor: grab; }
+.aju-barra { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 700; }
+.aju-barra input { flex: 1; min-width: 0; height: 44px; accent-color: var(--c-secundario); }
+.aju-lista { display: flex; align-items: center; gap: 12px; }
+.aju-lista canvas { width: 64px; height: 64px; flex: none; border-radius: 8px; border: 1px solid var(--c-borde); }
+.aju-lista .nota { margin: 0; }
+/* Apartados del inicio */
+.apartados { display: flex; margin-bottom: 14px; border-bottom: 1px solid var(--c-borde); }
+.apartados button { flex: 1; min-height: 46px; padding: 0 8px; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; font-size: 15px; font-weight: 700; color: var(--c-tinta-suave); }
+.apartados button span { font-weight: 600; opacity: .8; }
+.apartados button.on { color: var(--c-tinta); border-bottom-color: var(--c-acento-trazo); }
 #info-ver { margin: 12px 0 0; }
-.img-grande { display: block; max-width: 100%; max-height: 70vh; margin: 0 auto; border-radius: 8px; }
+.img-grande { display: block; max-width: 100%; max-height: 64vh; margin: 0 auto; border-radius: 8px; }
 .ele-img { display: block; max-width: 100%; height: 150px; margin: 0 auto 12px; border-radius: 8px; border: 1px solid var(--c-borde); }
 .ele-lista .mini-img { width: 36px; height: 36px; border-radius: 6px; object-fit: cover; flex: none; }
-#dlg-enlace, #dlg-info { max-height: 92vh; }
+#dlg-enlace, #dlg-info, #dlg-ajustar { max-height: 92vh; }
+.salida-botones.centro { justify-content: center; margin-top: 12px; }
+#dlg-imagen .botones { margin-top: 8px; }
+#dlg-ajustar .botones { gap: 0; }

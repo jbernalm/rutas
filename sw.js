@@ -1,5 +1,5 @@
 // sw.js — Funcionamiento sin conexión. SUBE LA VERSIÓN EN CADA CAMBIO.
-const VERSION = 'v10';
+const VERSION = 'v11';
 const CACHE = 'rutas-' + VERSION;
 const ARCHIVOS = [
   './', 'index.html', 'styles.css', 'geo.js', 'db.js', 'mapa.js', 'perfil.js', 'cripto.js', 'copia.js', 'imagenes.js', 'enlaces.js', 'app.js',
